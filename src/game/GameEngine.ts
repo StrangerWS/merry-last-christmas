@@ -1283,7 +1283,7 @@ export class GameEngine {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.dead) {
-        animateEnemy(e, dt);
+        animateEnemy(e, dt, isNight);
         if (e.deathTimer > (e.kind === 'boss_tree' ? 2.4 : 0.85)) {
           this.scene.remove(e.rig.root);
           this.enemies.splice(i, 1);
@@ -1293,7 +1293,7 @@ export class GameEngine {
 
       // Snowman building site stays stationary until 3 segments + morning
       if (e.isSnowmanSite) {
-        animateEnemy(e, dt);
+        animateEnemy(e, dt, isNight);
         continue;
       }
 
@@ -1310,13 +1310,13 @@ export class GameEngine {
 
       if (e.stunTimer > 0) {
         e.stunTimer = Math.max(0, e.stunTimer - dt);
-        animateEnemy(e, dt);
+        animateEnemy(e, dt, isNight);
         continue;
       }
 
       // Only advance during active combat phases
       if (this.phase !== 'day' && this.phase !== 'night') {
-        animateEnemy(e, dt);
+        animateEnemy(e, dt, isNight);
         continue;
       }
 
@@ -1415,7 +1415,7 @@ export class GameEngine {
         this.takePlayerDamage(e);
       }
 
-      animateEnemy(e, dt);
+      animateEnemy(e, dt, isNight);
     }
   }
 

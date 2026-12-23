@@ -60,4 +60,4 @@ export const VARIANT_STATS = {
   large: { hpMult: 3.0, speedMult: 0.68, rewardMult: 1.5, scale: 1.38 }, // zombies: 25*3 = 75hp
 } as const;
 
-export const PS1_RENDER_HEIGHT = 270; // authentic crisp PS1 feel with readable silhouettes
+export const PS1_RENDER_HEIGHT = 420; // crisp faceted 3D PS1 silhouettes with retro CRT charm

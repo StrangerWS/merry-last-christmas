@@ -250,10 +250,10 @@ function makeSnowPlain(): THREE.CanvasTexture {
 function makeBark(): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(32);
   const rand = seededRand(909);
-  ctx.fillStyle = '#3b281c';
+  ctx.fillStyle = '#78563f';
   ctx.fillRect(0, 0, 32, 32);
   for (let i = 0; i < 45; i++) {
-    ctx.fillStyle = rand() > 0.5 ? '#261810' : '#523828';
+    ctx.fillStyle = rand() > 0.5 ? '#593e2b' : '#967054';
     ctx.fillRect(Math.floor(rand() * 32), Math.floor(rand() * 32), 2, 5);
   }
   return finalizeTexture(c, 1, 2);
@@ -262,15 +262,15 @@ function makeBark(): THREE.CanvasTexture {
 function makePineNeedles(): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(32);
   const rand = seededRand(1010);
-  ctx.fillStyle = '#1f4228';
+  ctx.fillStyle = '#3f734c';
   ctx.fillRect(0, 0, 32, 32);
   for (let i = 0; i < 80; i++) {
-    const g = Math.floor(48 + rand() * 36);
-    ctx.fillStyle = `rgb(${Math.floor(g * 0.4)},${g},${Math.floor(g * 0.52)})`;
+    const g = Math.floor(92 + rand() * 44);
+    ctx.fillStyle = `rgb(${Math.floor(g * 0.45)},${g},${Math.floor(g * 0.56)})`;
     ctx.fillRect(Math.floor(rand() * 32), Math.floor(rand() * 32), 2, 2);
   }
-  for (let i = 0; i < 20; i++) {
-    ctx.fillStyle = 'rgba(220,235,248,0.55)';
+  for (let i = 0; i < 24; i++) {
+    ctx.fillStyle = 'rgba(228,240,252,0.6)';
     ctx.fillRect(Math.floor(rand() * 32), Math.floor(rand() * 14), 3, 2);
   }
   return finalizeTexture(c, 1, 1);
@@ -279,10 +279,10 @@ function makePineNeedles(): THREE.CanvasTexture {
 function makeZombieCloth(): THREE.CanvasTexture {
   const [c, ctx] = makeCanvas(32);
   const rand = seededRand(1111);
-  ctx.fillStyle = '#4c524b';
+  ctx.fillStyle = '#9aa498';
   ctx.fillRect(0, 0, 32, 32);
-  for (let i = 0; i < 55; i++) {
-    ctx.fillStyle = rand() > 0.72 ? '#592323' : 'rgba(0,0,0,0.22)';
+  for (let i = 0; i < 45; i++) {
+    ctx.fillStyle = rand() > 0.78 ? 'rgba(130,68,62,0.32)' : rand() > 0.45 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.10)';
     ctx.fillRect(Math.floor(rand() * 32), Math.floor(rand() * 32), 3, 2);
   }
   return finalizeTexture(c, 1, 1);

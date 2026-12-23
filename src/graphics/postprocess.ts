@@ -76,34 +76,39 @@ const FRAG = /* glsl */ `
     float cb = texture2D(tDiffuse, vec2(clamp(uv.x - chroma, 0.0, 1.0), uv.y)).b;
     vec3 color = vec3(cr, cg, cb);
 
-    // Night vision / cold CCTV grade
+    // Night vision / cold CCTV grade with shadow lift so enemies read clearly
     if (uNight > 0.01) {
-      float lum = dot(color, vec3(0.299, 0.587, 0.114));
-      vec3 irColor = mix(vec3(lum * 0.72, lum * 0.94, lum * 0.80), color * vec3(0.68, 0.96, 0.84), 0.52);
-      irColor *= mix(1.0, 1.24, uIrBoost);
-      color = mix(color, irColor, uNight * 0.65);
+      vec3 lifted = pow(max(color, vec3(0.0)), vec3(0.84)) * 1.18;
+      float lum = dot(lifted, vec3(0.299, 0.587, 0.114));
+      vec3 irColor = mix(
+        vec3(lum * 0.80, lum * 0.98, lum * 0.88),
+        lifted * vec3(0.82, 1.04, 0.94),
+        0.58
+      );
+      irColor *= mix(1.0, 1.22, uIrBoost);
+      color = mix(color, irColor, uNight * 0.62);
     }
 
     if (uEmp > 0.01) {
       color = mix(color, vec3(0.45, 0.78, 1.0) * (dot(color, vec3(0.3, 0.5, 0.2)) + 0.12), uEmp * 0.55);
     }
 
-    // PS1 ordered Bayer dithering + 5-bit color quantization
+    // PS1 ordered Bayer dithering + 32-step color quantization
     vec2 pix = floor(uv * uResolution);
-    float dither = (bayer4(pix) - 0.5) * (1.0 / 26.0);
-    color = floor((color + dither) * 24.0 + 0.5) / 24.0;
+    float dither = (bayer4(pix) - 0.5) * (1.0 / 34.0);
+    color = floor((color + dither) * 32.0 + 0.5) / 32.0;
 
     // Scanlines
-    float scan = 0.91 + 0.09 * sin(uv.y * uResolution.y * 3.14159);
+    float scan = 0.94 + 0.06 * sin(uv.y * uResolution.y * 3.14159);
     color *= scan;
 
     // Rolling faint CCTV hum bar
     float humBar = smoothstep(0.0, 0.06, abs(fract(uv.y - uTime * 0.13) - 0.5));
-    color *= mix(1.1, 1.0, humBar);
+    color *= mix(1.08, 1.0, humBar);
 
-    // Animated grain (stronger at night)
+    // Animated grain (lighter so 3D facets stay crisp)
     float grainVal = hash12(floor(uv * uResolution * 1.5) + fract(uTime * 17.3) * 100.0) - 0.5;
-    float grainStrength = uGrain + uNight * 0.055;
+    float grainStrength = uGrain + uNight * 0.024;
     color += grainVal * grainStrength;
 
     // Occasional horizontal white static speck band
@@ -161,7 +166,7 @@ export class PS1PostProcessor {
         uIrBoost: { value: 0 },
         uGlitch: { value: 0 },
         uStatic: { value: 0 },
-        uGrain: { value: 0.085 },
+        uGrain: { value: 0.052 },
         uEmp: { value: 0 },
         uResolution: { value: new THREE.Vector2(this.width, this.height) },
       },

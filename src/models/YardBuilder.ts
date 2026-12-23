@@ -181,7 +181,7 @@ export function buildYard(
   houseGroup.add(sillSnow);
 
   // Warm light leaking out window onto left snow
-  const windowLight = new THREE.PointLight(0xffa74d, 1.4, 11, 1.5);
+  const windowLight = new THREE.PointLight(0xffa74d, 1.0, 14, 0);
   windowLight.position.set(-3.4, 1.7, -5.4);
   houseGroup.add(windowLight);
 
@@ -277,7 +277,7 @@ export function buildYard(
   );
   lanternBody.position.set(3.38, 2.15, -5.4);
   awningGroup.add(lanternBody);
-  const porchLanternLight = new THREE.PointLight(0xffb85c, 1.15, 11, 1.5);
+  const porchLanternLight = new THREE.PointLight(0xffb85c, 0.9, 14, 0);
   porchLanternLight.position.set(3.2, 2.05, -5.4);
   awningGroup.add(porchLanternLight);
 
@@ -295,7 +295,7 @@ export function buildYard(
   overhangGroup.add(soffit);
 
   // Subtle bounce light under eaves so wood siding, soffit & turret read cleanly
-  const eaveFill = new THREE.PointLight(0xc2d4e8, 0.9, 10, 1.4);
+  const eaveFill = new THREE.PointLight(0xc8daec, 0.65, 14, 0);
   eaveFill.position.set(0.2, 2.7, -1.6);
   overhangGroup.add(eaveFill);
 
@@ -544,8 +544,8 @@ export function buildYard(
   teslaArcLine.visible = false;
   root.add(teslaArcLine);
 
-  // ---- Floodlight upgrade ----
-  const floodlight = new THREE.SpotLight(0xfff4d4, 0, 34, 0.58, 0.5, 1.1);
+  // ---- Floodlight upgrade (decay = 0 for crisp yard reach in Three r172) ----
+  const floodlight = new THREE.SpotLight(0xfff4d4, 0, 38, 0.62, 0.5, 0);
   floodlight.position.set(0, 2.9, -1.5);
   floodlight.target.position.set(0, 0, -17);
   root.add(floodlight);
@@ -719,12 +719,19 @@ export function buildYard(
     bearTraps.push({ active: false, x, z, mesh: g });
   }
 
-  // ---- IR camera illuminator (makes night silhouettes, snowmen & boss crisp!) ----
-  const irLight = new THREE.SpotLight(0xb2e8c8, 0, 42, 0.92, 0.65, 0.85);
-  irLight.position.set(0, 2.5, 0.2);
+  // ---- IR camera illuminator (decay = 0 so yard enemies never fall into pitch black!) ----
+  const irLight = new THREE.SpotLight(0xbcecd0, 0, 46, 0.95, 0.6, 0);
+  irLight.position.set(0, 2.5, 0.4);
   irLight.target.position.set(0, 1.0, -18);
   root.add(irLight);
   root.add(irLight.target);
+
+  // Camera-aligned front fill directional light so the FRONT of every approaching mob is lit at night
+  const nightCameraLight = new THREE.DirectionalLight(0xc2ecd6, 0);
+  nightCameraLight.position.set(0, 3.2, 4.0);
+  nightCameraLight.target.position.set(0, 1.0, -16);
+  root.add(nightCameraLight);
+  root.add(nightCameraLight.target);
 
   // ---- Falling Snow Particles (kept clear of lens) ----
   const snowCount = 500;
@@ -783,35 +790,37 @@ export function buildYard(
 
   const setDayNight = (isNight: boolean, hasFloodlight: boolean, hasIr: boolean) => {
     if (isNight) {
-      scene.background = new THREE.Color(0x0f1d2c);
-      fog.color.setHex(0x132234);
-      fog.density = hasFloodlight ? 0.018 : hasIr ? 0.02 : 0.024;
-      ambientLight.color.setHex(hasIr ? 0x8cc8aa : 0x6c92ba);
-      ambientLight.groundColor.setHex(0x283648);
-      ambientLight.intensity = hasIr ? 1.15 : hasFloodlight ? 0.98 : 0.78;
-      dirLight.color.setHex(0xa8cff5);
-      dirLight.intensity = hasIr ? 1.15 : 0.88;
-      irLight.intensity = hasIr ? 10.5 : 7.2;
-      windowLight.intensity = 2.6;
-      porchLanternLight.intensity = 2.2;
+      scene.background = new THREE.Color(0x152538);
+      fog.color.setHex(0x192c40);
+      fog.density = hasFloodlight ? 0.013 : hasIr ? 0.015 : 0.016;
+      ambientLight.color.setHex(hasIr ? 0x9cd6b8 : 0x8cb8dc);
+      ambientLight.groundColor.setHex(0x3f546b);
+      ambientLight.intensity = hasIr ? 1.4 : hasFloodlight ? 1.32 : 1.25;
+      dirLight.color.setHex(0xc2dcf5);
+      dirLight.intensity = hasIr ? 1.2 : 1.0;
+      irLight.intensity = hasIr ? 2.6 : 2.1;
+      nightCameraLight.intensity = hasIr ? 1.5 : 1.15;
+      windowLight.intensity = 1.25;
+      porchLanternLight.intensity = 1.15;
       sunDisc.visible = false;
       moonMesh.visible = true;
       skyStars.visible = true;
-      floodlight.intensity = hasFloodlight ? 7.5 : 0;
+      floodlight.intensity = hasFloodlight ? 1.65 : 0;
       floodlightBulb.visible = hasFloodlight;
       floodlightCone.visible = hasFloodlight;
     } else {
       scene.background = new THREE.Color(0x9fb8d4);
       fog.color.setHex(0xb8cce0);
-      fog.density = 0.02;
+      fog.density = 0.018;
       ambientLight.color.setHex(0xdceafa);
       ambientLight.groundColor.setHex(0x6e8298);
-      ambientLight.intensity = 1.38;
+      ambientLight.intensity = 1.42;
       dirLight.color.setHex(0xfff3de);
-      dirLight.intensity = 1.45;
+      dirLight.intensity = 1.5;
       irLight.intensity = 0;
-      windowLight.intensity = 1.25;
-      porchLanternLight.intensity = 1.0;
+      nightCameraLight.intensity = 0;
+      windowLight.intensity = 0.9;
+      porchLanternLight.intensity = 0.75;
       sunDisc.visible = true;
       moonMesh.visible = false;
       skyStars.visible = false;
