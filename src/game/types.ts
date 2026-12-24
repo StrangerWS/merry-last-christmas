@@ -105,6 +105,7 @@ export interface EnemyEntity {
   isSnowmanSite?: boolean;
   snowmanSegments: number;
   snowmanActive: boolean;
+  laneIndex: number;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   animTime: number;
@@ -149,9 +150,12 @@ export interface HudSnapshot {
   heatRatio: number;
   overheated: boolean;
   showOverheat: boolean;
-  totalCount: number;
-  largeCount: number;
-  fastCount: number;
+  ownedUpgrades: UpgradeId[];
+  heavyAmmo: number;
+  doubleBarrelActive: boolean;
+  jammerReady: boolean;
+  activeTripwires: number;
+  isTouchDevice: boolean;
   lockedRect: { x: number; y: number; w: number; h: number } | null;
 }
 

@@ -23,6 +23,7 @@ html, body {
   height: 100vh;
   overflow: hidden;
   background: #000;
+  touch-action: none;
 }
 
 #game-canvas {
@@ -31,6 +32,7 @@ html, body {
   height: 100%;
   image-rendering: pixelated;
   cursor: crosshair;
+  touch-action: none;
 }
 
 .hidden {
@@ -173,30 +175,129 @@ html, body {
   to   { opacity: 0.45; background: #ffaa00; }
 }
 
-/* Bottom-right: ОБЩ / КРП / БСР */
+/* Bottom-right: Coins + Owned upgrade pictograms (NO enemy counters) */
 #hud-bottom-right {
   bottom: 20px;
   right: 24px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 3px;
-  font-size: clamp(16px, 1.8vw, 23px);
-  font-weight: 700;
-  color: #f4f7f2;
-  line-height: 1.15;
+  gap: 8px;
+  max-width: min(46vw, 380px);
 }
 
-.stat-line {
+.coins-readout {
+  font-size: clamp(19px, 2.2vw, 27px);
+  font-weight: 700;
+  color: #ffd859;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transition: transform 0.12s ease-out, color 0.12s ease-out;
+}
+
+.coins-readout.pulse {
+  transform: scale(1.16);
+  color: #fff4b8;
+}
+
+.upgrade-rack {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  flex-wrap: wrap-reverse;
+  justify-content: flex-end;
+  gap: 5px;
+  max-width: 100%;
+}
+
+.upg-icon {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(232, 240, 230, 0.52);
+  background: rgba(8, 12, 10, 0.72);
+  color: #e8efe6;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.8);
+}
+
+.upg-icon.dim {
+  opacity: 0.34;
+}
+
+.upg-icon.ready {
+  border-color: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+
+.upg-badge {
+  position: absolute;
+  right: -3px;
+  bottom: -4px;
+  min-width: 14px;
+  height: 13px;
+  padding: 0 2px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 13px;
+  text-align: center;
+  color: #050806;
+  background: #f0f4ee;
+  border: 1px solid #000;
   font-variant-numeric: tabular-nums;
 }
 
-.stat-key {
-  color: #c8d2c6;
-  font-size: 0.85em;
+/* Touch-only active ability triggers */
+#touch-actions {
+  position: fixed;
+  z-index: 22;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.touch-btn {
+  font-family: inherit;
+  min-width: 52px;
+  height: 44px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 2px solid rgba(240, 246, 238, 0.78);
+  background: rgba(8, 12, 10, 0.68);
+  color: #f4f7f2;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  touch-action: manipulation;
+}
+
+.touch-btn:active {
+  background: rgba(240, 246, 238, 0.85);
+  color: #080c0a;
+}
+
+.touch-btn:disabled {
+  opacity: 0.3;
+}
+
+.touch-btn-count {
+  color: #ffd859;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 640px) {
+  #hud-top-left { top: 12px; left: 12px; }
+  #hud-top-right { top: 12px; right: 12px; }
+  #hud-bottom-left { bottom: 14px; left: 12px; width: 136px; }
+  #hud-bottom-right { bottom: 14px; right: 12px; max-width: 44vw; }
+  #touch-actions { bottom: 60px; }
+  .upg-icon { width: 26px; height: 26px; }
 }
 
 /* ---- Red target bounding rectangle ---- */

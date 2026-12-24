@@ -1,7 +1,9 @@
 import './style.css';
 import { GameEngine } from './game/GameEngine';
 import { IS_RU_LOCALE } from './game/config';
-import type { GamePhase, HudSnapshot, UpgradeDef } from './game/types';
+import { UPGRADE_ICONS } from './ui/upgradeIcons';
+import { UPGRADES } from './game/upgrades';
+import type { GamePhase, HudSnapshot, UpgradeDef, UpgradeId } from './game/types';
 
 declare global {
   interface Window {
@@ -29,12 +31,22 @@ const hudBottomRight = document.getElementById('hud-bottom-right')!;
 const overheatWrap = document.getElementById('overheat-wrap')!;
 const overheatFill = document.getElementById('overheat-fill')!;
 const reloadFill = document.getElementById('reload-fill')!;
-const statTotal = document.getElementById('stat-total')!;
-const statLarge = document.getElementById('stat-large')!;
-const statFast = document.getElementById('stat-fast')!;
+const hudCoins = document.getElementById('hud-coins')!;
+const hudUpgrades = document.getElementById('hud-upgrades')!;
+const touchActions = document.getElementById('touch-actions')!;
+const btnTouchHeavy = document.getElementById('btn-touch-heavy') as HTMLButtonElement;
+const touchHeavyCount = document.getElementById('touch-heavy-count')!;
+const btnTouchJammer = document.getElementById('btn-touch-jammer') as HTMLButtonElement;
+const btnTouchReload = document.getElementById('btn-touch-reload') as HTMLButtonElement;
+
 const targetBox = document.getElementById('target-box')!;
 const aimCrosshair = document.getElementById('aim-crosshair')!;
 const damageFlash = document.getElementById('damage-flash')!;
+
+const upgradeNameMap = new Map<UpgradeId, string>();
+for (const u of UPGRADES) {
+  upgradeNameMap.set(u.id, IS_RU_LOCALE ? u.nameRu : u.nameEn);
+}
 
 // Localize minimal buttons on non-RU locales
 if (!IS_RU_LOCALE) {
@@ -46,10 +58,12 @@ if (!IS_RU_LOCALE) {
 }
 
 let flashTimeout = 0;
+let lastCoins = -1;
+let coinPulseTimeout = 0;
+let lastUpgKey = '';
 
 function triggerScreenFlash(kind: 'damage' | 'emp' | 'heavy'): void {
   damageFlash.classList.remove('active', 'emp', 'heavy');
-  // Force reflow so rapid flashes retrigger
   void damageFlash.offsetWidth;
   if (kind === 'damage') damageFlash.classList.add('active');
   else if (kind === 'emp') damageFlash.classList.add('emp');
@@ -108,6 +122,49 @@ function renderShop(coins: number, choices: UpgradeDef[]): void {
   }
 }
 
+function renderUpgradeRack(snap: HudSnapshot): void {
+  const key = `${snap.ownedUpgrades.join(',')}|${snap.heavyAmmo}|${snap.doubleBarrelActive ? 1 : 0}|${snap.jammerReady ? 1 : 0}|${snap.activeTripwires}`;
+  if (key === lastUpgKey) return;
+  lastUpgKey = key;
+
+  hudUpgrades.innerHTML = '';
+  for (const id of snap.ownedUpgrades) {
+    const meta = UPGRADE_ICONS[id];
+    const tile = document.createElement('div');
+    tile.className = 'upg-icon';
+    tile.style.color = meta.color;
+    tile.title = upgradeNameMap.get(id) ?? id;
+    tile.setAttribute('data-upg', id);
+    tile.innerHTML = meta.svg;
+
+    let badgeText = '';
+    if (id === 'heavy_rifle') {
+      badgeText = String(snap.heavyAmmo);
+      tile.classList.toggle('dim', snap.heavyAmmo <= 0);
+      tile.classList.toggle('ready', snap.heavyAmmo > 0);
+    } else if (id === 'double_barrel') {
+      badgeText = snap.doubleBarrelActive ? '×2' : '';
+      tile.classList.toggle('dim', !snap.doubleBarrelActive);
+      tile.classList.toggle('ready', snap.doubleBarrelActive);
+    } else if (id === 'jammer') {
+      badgeText = snap.jammerReady ? 'E' : '';
+      tile.classList.toggle('dim', !snap.jammerReady);
+      tile.classList.toggle('ready', snap.jammerReady);
+    } else if (id === 'tripwires') {
+      badgeText = String(snap.activeTripwires);
+      tile.classList.toggle('dim', snap.activeTripwires <= 0);
+    }
+
+    if (badgeText) {
+      const badge = document.createElement('span');
+      badge.className = 'upg-badge';
+      badge.textContent = badgeText;
+      tile.appendChild(badge);
+    }
+    hudUpgrades.appendChild(tile);
+  }
+}
+
 function updatePhaseOverlays(phase: GamePhase): void {
   connectScreen.classList.toggle('hidden', phase !== 'connect');
   shopScreen.classList.toggle('hidden', phase !== 'shop');
@@ -120,6 +177,7 @@ function updatePhaseOverlays(phase: GamePhase): void {
   if (!inCombat) {
     targetBox.classList.add('hidden');
     aimCrosshair.classList.add('hidden');
+    touchActions.classList.add('hidden');
   }
 }
 
@@ -136,10 +194,34 @@ function updateHud(snap: HudSnapshot): void {
     }
   }
 
-  // Bottom-right counters
-  statTotal.textContent = String(snap.totalCount);
-  statLarge.textContent = String(snap.largeCount);
-  statFast.textContent = String(snap.fastCount);
+  // Bottom-right: Coins + Owned upgrade pictograms
+  if (snap.coins !== lastCoins) {
+    const gained = lastCoins >= 0 && snap.coins > lastCoins;
+    lastCoins = snap.coins;
+    hudCoins.textContent = `¤ ${snap.coins}`;
+    if (gained) {
+      hudCoins.classList.add('pulse');
+      window.clearTimeout(coinPulseTimeout);
+      coinPulseTimeout = window.setTimeout(() => hudCoins.classList.remove('pulse'), 140);
+    }
+  }
+  renderUpgradeRack(snap);
+
+  // Touch-only active ability triggers
+  const inCombat = snap.phase === 'day' || snap.phase === 'night';
+  if (inCombat && snap.isTouchDevice) {
+    touchActions.classList.remove('hidden');
+    const hasHeavy = snap.ownedUpgrades.includes('heavy_rifle');
+    btnTouchHeavy.classList.toggle('hidden', !hasHeavy);
+    btnTouchHeavy.disabled = snap.heavyAmmo <= 0;
+    touchHeavyCount.textContent = String(snap.heavyAmmo);
+
+    const hasJammer = snap.ownedUpgrades.includes('jammer');
+    btnTouchJammer.classList.toggle('hidden', !hasJammer);
+    btnTouchJammer.disabled = !snap.jammerReady;
+  } else {
+    touchActions.classList.add('hidden');
+  }
 
   // Bottom-left reload progress bar (NO bullet count)
   if (snap.reloading) {
@@ -152,7 +234,7 @@ function updateHud(snap: HudSnapshot): void {
     reloadFill.style.width = '100%';
   }
 
-  // Overheat bar DIRECTLY ABOVE reload bar, shown ONLY when heat >= 70%
+  // Overheat bar DIRECTLY ABOVE reload bar, shown ONLY when heat >= 70% (hysteresis to 56%)
   if (snap.showOverheat) {
     overheatWrap.classList.remove('hidden');
     overheatWrap.classList.toggle('locked', snap.overheated);
@@ -161,20 +243,23 @@ function updateHud(snap: HudSnapshot): void {
     overheatWrap.classList.add('hidden');
   }
 
-  // Red target bounding rectangle ONLY when target is locked by right-click
-  if ((snap.phase === 'day' || snap.phase === 'night') && snap.lockedRect) {
+  // Red target bounding rectangle ONLY when target is locked
+  if (inCombat && snap.lockedRect) {
     targetBox.classList.remove('hidden');
     targetBox.style.left = `${snap.lockedRect.x}px`;
     targetBox.style.top = `${snap.lockedRect.y}px`;
     targetBox.style.width = `${snap.lockedRect.w}px`;
     targetBox.style.height = `${snap.lockedRect.h}px`;
     aimCrosshair.classList.add('hidden');
-  } else if (snap.phase === 'day' || snap.phase === 'night') {
+  } else if (inCombat && !snap.isTouchDevice) {
     targetBox.classList.add('hidden');
     const pt = engine.getPointerPx();
     aimCrosshair.classList.remove('hidden');
     aimCrosshair.style.left = `${pt.x}px`;
     aimCrosshair.style.top = `${pt.y}px`;
+  } else {
+    targetBox.classList.add('hidden');
+    aimCrosshair.classList.add('hidden');
   }
 }
 
@@ -188,17 +273,25 @@ const engine = new GameEngine(canvas, {
 
 window.__MLC_DEBUG__ = engine.getDebugHandle();
 
-btnConnect.addEventListener('click', () => {
-  engine.connectCamera();
+btnConnect.addEventListener('click', () => engine.connectCamera());
+btnShopSkip.addEventListener('click', () => engine.skipShop());
+btnRetry.addEventListener('click', () => engine.restartRun());
+btnReplay.addEventListener('click', () => engine.restartRun());
+
+btnTouchHeavy.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  engine.triggerHeavyRifle();
 });
-btnShopSkip.addEventListener('click', () => {
-  engine.skipShop();
+btnTouchJammer.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  engine.triggerJammerAction();
 });
-btnRetry.addEventListener('click', () => {
-  engine.restartRun();
-});
-btnReplay.addEventListener('click', () => {
-  engine.restartRun();
+btnTouchReload.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  engine.triggerReloadOrPurge();
 });
 
 updatePhaseOverlays('connect');

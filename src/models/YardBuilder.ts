@@ -574,14 +574,20 @@ export function buildYard(
   floodlightCone.visible = false;
   root.add(floodlightCone);
 
-  // ---- Mounted Turret under bottom-edge of camera ----
+  // ---- Mounted Turret under bottom-edge of camera (local +Z points toward target!) ----
   const turretBase = new THREE.Group();
-  turretBase.position.set(0.42, 1.92, -1.05);
-  const turretMat = new THREE.MeshLambertMaterial({ map: textures.metal, color: 0x8e99a2 });
+  turretBase.position.set(0.52, 1.82, -1.18);
+  const turretMat = new THREE.MeshLambertMaterial({
+    map: textures.metal,
+    color: 0x9aa6b2,
+    emissive: 0x1c232b,
+    flatShading: true,
+  });
   const turretBarrelMat = new THREE.MeshLambertMaterial({
     map: textures.metal,
-    color: 0x6f7a82,
-    emissive: 0x000000,
+    color: 0x8c9aa6,
+    emissive: 0x101418,
+    flatShading: true,
   });
 
   const mountPlate = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.14, 0.42), turretMat);
@@ -591,8 +597,8 @@ export function buildYard(
   const turretHead = new THREE.Group();
   turretBase.add(turretHead);
 
-  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.65), turretMat);
-  receiver.position.set(0, 0.04, -0.2);
+  const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.22, 0.62), turretMat);
+  receiver.position.set(0, 0.04, 0.12);
   turretHead.add(receiver);
 
   const turretBarrelMain = new THREE.Mesh(
@@ -600,7 +606,7 @@ export function buildYard(
     turretBarrelMat
   );
   turretBarrelMain.rotation.x = Math.PI / 2;
-  turretBarrelMain.position.set(0, 0.05, -0.78);
+  turretBarrelMain.position.set(0, 0.05, 0.72);
   turretHead.add(turretBarrelMain);
 
   const turretBarrelSecond = new THREE.Mesh(
@@ -608,7 +614,7 @@ export function buildYard(
     turretBarrelMat
   );
   turretBarrelSecond.rotation.x = Math.PI / 2;
-  turretBarrelSecond.position.set(0.11, 0.05, -0.76);
+  turretBarrelSecond.position.set(0.11, 0.05, 0.70);
   turretBarrelSecond.visible = false;
   turretHead.add(turretBarrelSecond);
 
@@ -617,15 +623,15 @@ export function buildYard(
     turretMat
   );
   turretBarrelHeavy.rotation.x = Math.PI / 2;
-  turretBarrelHeavy.position.set(-0.14, 0.11, -0.82);
+  turretBarrelHeavy.position.set(-0.14, 0.11, 0.76);
   turretBarrelHeavy.visible = false;
   turretHead.add(turretBarrelHeavy);
 
   const muzzleFlash = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.2, 0),
-    new THREE.MeshBasicMaterial({ color: 0xffd566 })
+    new THREE.OctahedronGeometry(0.22, 0),
+    new THREE.MeshBasicMaterial({ color: 0xffe066 })
   );
-  muzzleFlash.position.set(0, 0.05, -1.28);
+  muzzleFlash.position.set(0, 0.05, 1.24);
   muzzleFlash.visible = false;
   turretHead.add(muzzleFlash);
 
@@ -633,7 +639,7 @@ export function buildYard(
 
   const laserLine = new THREE.Line(
     new THREE.BufferGeometry().setFromPoints([
-      new THREE.Vector3(0, 1.9, -1.2),
+      new THREE.Vector3(0.52, 1.87, -2.4),
       new THREE.Vector3(0, 1.0, -15),
     ]),
     new THREE.LineBasicMaterial({ color: 0xff2828, transparent: true, opacity: 0.72 })
@@ -641,7 +647,7 @@ export function buildYard(
   laserLine.visible = false;
   root.add(laserLine);
 
-  // ---- AA Flak Turret (ПВО upgrade) ----
+  // ---- AA Flak Turret (ПВО upgrade, local +Z points toward target!) ----
   const aaTurretGroup = new THREE.Group();
   aaTurretGroup.position.set(3.4, 0, -12.6);
   aaTurretGroup.visible = false;
@@ -657,14 +663,14 @@ export function buildYard(
   for (const bx of [-0.18, 0.18]) {
     const b = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 1.2, 6), turretBarrelMat);
     b.rotation.x = Math.PI * 0.25;
-    b.position.set(bx, 0.45, -0.45);
+    b.position.set(bx, 0.45, 0.45);
     aaHead.add(b);
   }
   const aaFlash = new THREE.Mesh(
     new THREE.OctahedronGeometry(0.26, 0),
     new THREE.MeshBasicMaterial({ color: 0xffe066 })
   );
-  aaFlash.position.set(0, 0.95, -0.92);
+  aaFlash.position.set(0, 0.92, 0.92);
   aaFlash.visible = false;
   aaHead.add(aaFlash);
   aaTurretGroup.add(aaHead);

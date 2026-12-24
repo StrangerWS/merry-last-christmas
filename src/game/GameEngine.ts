@@ -6,7 +6,6 @@ import {
   CAMERA_FOV,
   CAMERA_LOOK_AT,
   CAMERA_POS,
-  DAY_WAVE_DURATION,
   ENEMY_STATS,
   formatGameDate,
   HEAVY_RIFLE_BOSS_DAMAGE,
@@ -14,8 +13,6 @@ import {
   JAMMER_SLOW_DURATION,
   JAMMER_SLOW_FACTOR,
   KNOCKBACK_DISTANCE,
-  NIGHT_SPAWN_MULTIPLIER,
-  NIGHT_WAVE_DURATION,
   OVERHEAT_BULLETS,
   OVERHEAT_COOL_RATE,
   OVERHEAT_LOCKOUT_COOL_RATE,
@@ -25,12 +22,19 @@ import {
   RELOAD_DURATION,
   SNOWFALL_SPEED_FACTOR,
   TOTAL_DAYS,
-  VARIANT_STATS,
   YARD_X_MAX,
   YARD_X_MIN,
   YARD_Z_BREACH,
   YARD_Z_FAR,
 } from './config';
+import {
+  computeEnemyStats,
+  getLaneX,
+  getWaveProfile,
+  LANE_COUNT,
+  pickLeastCrowdedLane,
+  pickWaveSpawnSpec,
+} from './waves';
 import type {
   EnemyEntity,
   EnemyKind,
@@ -153,10 +157,16 @@ export class GameEngine {
   private snowRefillTimer = 0;
   private nightBlend = 0;
 
-  // Input
+  // Input (strict mouse vs touch separation)
   private pointerNdc = new THREE.Vector2(0, 0);
   private pointerPx = { x: 0, y: 0 };
   private isFiring = false;
+  private isTouchDevice =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(pointer: coarse)').matches === true;
+  private activeTouchId: number | null = null;
+  private lastTouchTapTime = 0;
+  private lastTouchTapPos = { x: 0, y: 0 };
   private raycaster = new THREE.Raycaster();
   private aimGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private tmpVec3 = new THREE.Vector3();
@@ -235,27 +245,87 @@ export class GameEngine {
   }
 
   private onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      if (this.activeTouchId !== null && e.pointerId !== this.activeTouchId) return;
+      this.updatePointer(e.clientX, e.clientY);
+      return;
+    }
     this.updatePointer(e.clientX, e.clientY);
   };
 
   private onPointerDown = (e: PointerEvent): void => {
     this.sound.unlock();
-    this.updatePointer(e.clientX, e.clientY);
     if (this.phase !== 'day' && this.phase !== 'night') return;
 
+    if (e.pointerType === 'touch') {
+      e.preventDefault();
+      this.isTouchDevice = true;
+      this.updatePointer(e.clientX, e.clientY);
+      this.activeTouchId = e.pointerId;
+
+      // Double-tap ONLY on touch devices -> lock/unlock target (never conflicts with mouse!)
+      const now = performance.now();
+      const dtTap = now - this.lastTouchTapTime;
+      const distTap = Math.hypot(
+        e.clientX - this.lastTouchTapPos.x,
+        e.clientY - this.lastTouchTapPos.y
+      );
+      if (dtTap <= 320 && distTap <= 54) {
+        this.tryLockTargetAtPointer(86);
+        this.lastTouchTapTime = 0; // reset so triple-tap doesn't double-toggle
+      } else {
+        this.lastTouchTapTime = now;
+        this.lastTouchTapPos.x = e.clientX;
+        this.lastTouchTapPos.y = e.clientY;
+      }
+
+      this.isFiring = true;
+      return;
+    }
+
+    // Desktop mouse: right-click locks target, left-click/hold fires
+    this.updatePointer(e.clientX, e.clientY);
     if (e.button === 2) {
       e.preventDefault();
-      this.tryLockTargetAtPointer();
+      this.tryLockTargetAtPointer(64);
     } else if (e.button === 0) {
       this.isFiring = true;
     }
   };
 
   private onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') {
+      if (this.activeTouchId === null || e.pointerId === this.activeTouchId) {
+        this.activeTouchId = null;
+        this.isFiring = false;
+      }
+      return;
+    }
     if (e.button === 0) {
       this.isFiring = false;
     }
   };
+
+  public triggerHeavyRifle(): void {
+    if (this.phase !== 'day' && this.phase !== 'night') return;
+    this.fireHeavyRifle();
+  }
+
+  public triggerJammerAction(): void {
+    if (this.phase !== 'day' && this.phase !== 'night') return;
+    this.triggerJammer();
+  }
+
+  public triggerReloadOrPurge(): void {
+    if (this.phase !== 'day' && this.phase !== 'night') return;
+    if (this.mods.thermalPurge && this.heat > 0.25) {
+      this.heat = Math.max(0, this.heat - 0.6);
+      if (this.overheated && this.heat < 0.35) this.overheated = false;
+      this.sound.playOverheat();
+    } else if (!this.reloading && this.ammo < this.getMaxAmmo()) {
+      this.startReload();
+    }
+  }
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.phase !== 'day' && this.phase !== 'night') return;
@@ -375,8 +445,9 @@ export class GameEngine {
   private beginShift(dayIndex: number, phase: 'day' | 'night'): void {
     this.dayIndex = Math.max(0, Math.min(TOTAL_DAYS - 1, dayIndex));
     this.phase = phase;
-    this.waveTimer = phase === 'day' ? DAY_WAVE_DURATION : NIGHT_WAVE_DURATION;
-    this.spawnTimer = phase === 'day' ? 0.65 : 0.4;
+    const wave = getWaveProfile(this.dayIndex, phase === 'night');
+    this.waveTimer = wave.duration;
+    this.spawnTimer = phase === 'day' ? 0.65 : 0.45;
     this.spawnPauseTimer = 0;
 
     // Refresh shift-based upgrades
@@ -474,30 +545,40 @@ export class GameEngine {
     return null;
   }
 
-  private tryLockTargetAtPointer(): void {
+  private tryLockTargetAtPointer(assistPx = 64): void {
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const living = this.enemies.filter((e) => !e.dead);
     const targets: THREE.Object3D[] = [];
     for (const e of living) targets.push(e.rig.root);
 
     const hits = this.raycaster.intersectObjects(targets, true);
-    let foundId: number | null = null;
+    // Prefer smaller / closer front enemies when overlapping a giant bear/tree hitbox!
+    const uniqueHits: { entity: EnemyEntity; dist: number }[] = [];
+    const seen = new Set<number>();
     for (const h of hits) {
       const id = this.resolveEnemyIdFromObject(h.object);
-      if (id !== null) {
-        const ent = this.enemies.find((e) => e.id === id && !e.dead);
+      if (id !== null && !seen.has(id)) {
+        const ent = living.find((e) => e.id === id);
         if (ent) {
-          foundId = id;
-          break;
+          seen.add(id);
+          uniqueHits.push({ entity: ent, dist: h.distance });
         }
       }
     }
+    uniqueHits.sort((a, b) => {
+      const aSmall = a.entity.rig.width < 1.15 ? 0 : 1;
+      const bSmall = b.entity.rig.width < 1.15 ? 0 : 1;
+      if (Math.abs(a.dist - b.dist) < 2.5 && aSmall !== bSmall) return aSmall - bSmall;
+      return a.dist - b.dist;
+    });
 
-    // Generous screen-space assist (64px) for small flying targets & fast foxes
+    let foundId: number | null = uniqueHits[0]?.entity.id ?? null;
+
+    // Generous screen-space assist for small flying targets, fast foxes & touch double-tap
     if (foundId === null) {
       const w = window.innerWidth;
       const h = window.innerHeight;
-      let bestDist = 64;
+      let bestDist = assistPx;
       for (const e of living) {
         const center = e.pos.clone();
         center.y += e.flying ? 0 : e.rig.height * 0.5;
@@ -593,8 +674,8 @@ export class GameEngine {
     }
 
     const { point, enemy } = this.getAimPoint();
-    const muzzleWorld = new THREE.Vector3(0.42, 1.94, -1.75);
     this.aimTurretAt(point);
+    const muzzleWorld = this.getMuzzleWorldPos();
     this.yard.muzzleFlash.visible = true;
     this.muzzleTimer = 0.045;
     this.turretRecoil = 0.14;
@@ -645,8 +726,8 @@ export class GameEngine {
     this.heavyAmmo -= 1;
 
     const { point, enemy } = this.getAimPoint();
-    const muzzleWorld = new THREE.Vector3(0.28, 2.0, -1.85);
     this.aimTurretAt(point);
+    const muzzleWorld = this.getMuzzleWorldPos();
     this.turretRecoil = 0.28;
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.18);
     this.callbacks.onScreenFlash('heavy');
@@ -711,6 +792,12 @@ export class GameEngine {
 
   private aimTurretAt(target: THREE.Vector3): void {
     this.yard.turretHead.lookAt(target.x, target.y, target.z);
+    this.yard.turretHead.updateMatrixWorld(true);
+  }
+
+  private getMuzzleWorldPos(): THREE.Vector3 {
+    this.yard.muzzleFlash.getWorldPosition(this.tmpVec3);
+    return this.tmpVec3.clone();
   }
 
   private damageEnemy(e: EnemyEntity, amount: number, source: string): void {
@@ -900,39 +987,54 @@ export class GameEngine {
     });
   }
 
+  private getActiveLaneCounts(): number[] {
+    const counts = new Array(LANE_COUNT).fill(0);
+    for (const e of this.enemies) {
+      if (!e.dead && !e.isSnowmanSite && e.kind !== 'boss_tree') {
+        counts[e.laneIndex] = (counts[e.laneIndex] ?? 0) + 1;
+      }
+    }
+    return counts;
+  }
+
+  private getActiveHeavyCount(): number {
+    let n = 0;
+    for (const e of this.enemies) {
+      if (!e.dead && (e.variant === 'large' || e.kind === 'bear' || e.kind === 'boss_tree')) {
+        n += 1;
+      }
+    }
+    return n;
+  }
+
   private spawnEnemy(
     kind: EnemyKind,
     variant: EnemyVariant = 'normal',
     overrideX?: number,
     overrideZ?: number,
-    snowmanSegs = 1
+    snowmanSegs = 1,
+    overrideLane?: number
   ): EnemyEntity {
     const id = this.nextEnemyId++;
-    const stats = ENEMY_STATS[kind];
-    const vStats = VARIANT_STATS[variant];
+    const computed = computeEnemyStats(kind, variant, snowmanSegs);
     const isSite = kind === 'snowman' && snowmanSegs < 3;
-
-    const hp =
-      kind === 'snowman'
-        ? (isSite ? 15 * snowmanSegs : stats.hp)
+    const laneIndex =
+      overrideLane !== undefined
+        ? overrideLane
         : kind === 'boss_tree'
-          ? stats.hp
-          : Math.round(stats.hp * vStats.hpMult);
-
-    const baseSpeed =
-      kind === 'boss_tree'
-        ? stats.speed
-        : stats.speed * vStats.speedMult;
-
-    const reward =
-      kind === 'boss_tree'
-        ? stats.reward
-        : Math.round(stats.reward * vStats.rewardMult);
+          ? 2
+          : pickLeastCrowdedLane(this.getActiveLaneCounts());
 
     const rig = buildEnemyRig(id, kind, variant, this.textures);
-    const x = overrideX !== undefined ? overrideX : (Math.random() - 0.5) * (YARD_X_MAX - YARD_X_MIN - 2);
-    const z = overrideZ !== undefined ? overrideZ : YARD_Z_FAR + Math.random() * 3.5;
-    const y = stats.flying ? 3.2 + Math.random() * 2.2 : 0;
+    const z = overrideZ !== undefined ? overrideZ : YARD_Z_FAR + Math.random() * 2.8;
+    const x =
+      overrideX !== undefined
+        ? overrideX
+        : Math.max(
+            YARD_X_MIN + 0.6,
+            Math.min(YARD_X_MAX - 0.6, getLaneX(laneIndex, z) + (Math.random() - 0.5) * 0.65)
+          );
+    const y = computed.flying ? 2.9 + Math.random() * 1.9 : 0;
     rig.root.position.set(x, y, z);
     this.scene.add(rig.root);
 
@@ -940,15 +1042,16 @@ export class GameEngine {
       id,
       kind,
       variant,
-      hp,
-      maxHp: hp,
-      baseSpeed,
-      speed: baseSpeed,
-      reward,
-      flying: stats.flying,
+      hp: computed.hp,
+      maxHp: computed.hp,
+      baseSpeed: computed.speed,
+      speed: computed.speed,
+      reward: computed.reward,
+      flying: computed.flying,
       isSnowmanSite: isSite,
       snowmanSegments: kind === 'snowman' ? snowmanSegs : 0,
       snowmanActive: kind === 'snowman' && !isSite,
+      laneIndex,
       pos: new THREE.Vector3(x, y, z),
       vel: new THREE.Vector3(),
       animTime: Math.random() * 10,
@@ -972,44 +1075,6 @@ export class GameEngine {
 
     this.enemies.push(ent);
     return ent;
-  }
-
-  private pickSpawnSpec(): { kind: EnemyKind; variant: EnemyVariant } {
-    const isNight = this.phase === 'night';
-    const d = this.dayIndex;
-    const r = Math.random();
-
-    let kind: EnemyKind = 'zombie';
-    if (d >= 4 && r < 0.14) {
-      kind = 'spruce';
-    } else if (isNight && r < 0.25) {
-      kind = 'bear';
-    } else if (r < 0.34) {
-      kind = 'quadcopter';
-    } else if (r < 0.43) {
-      kind = 'bird';
-    } else if (r < 0.56) {
-      kind = 'fox';
-    } else if (r < 0.67) {
-      kind = 'hedgehog';
-    } else {
-      kind = 'zombie';
-    }
-
-    let variant: EnemyVariant = 'normal';
-    const vr = Math.random();
-    if (kind === 'zombie') {
-      if (vr < (isNight ? 0.28 : 0.2)) variant = 'fast';
-      else if (vr < (isNight ? 0.48 : 0.34)) variant = 'large';
-    } else if (kind === 'fox' && vr < 0.28) {
-      variant = 'fast';
-    } else if (kind === 'bear') {
-      variant = 'large';
-    } else if (kind === 'spruce' && vr < 0.4) {
-      variant = 'large';
-    }
-
-    return { kind, variant };
   }
 
   private startLoop(): void {
@@ -1103,18 +1168,31 @@ export class GameEngine {
       this.spawnPauseTimer = Math.max(0, this.spawnPauseTimer - dt);
     }
 
-    // Spawn enemies (night spawns 2.5× faster & denser!)
+    // Spawn enemies in balanced multi-lane packs (using shared waves.ts!)
     const isNight = this.phase === 'night';
     const isBossNight = this.dayIndex === TOTAL_DAYS - 1 && isNight;
+    const wave = getWaveProfile(this.dayIndex, isNight);
     if (this.waveTimer > 0 && this.spawnPauseTimer <= 0) {
       this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0) {
-        const spec = this.pickSpawnSpec();
-        this.spawnEnemy(spec.kind, spec.variant);
+      const activeAlive = this.enemies.filter((e) => !e.dead && !e.isSnowmanSite).length;
+      if (this.spawnTimer <= 0 && activeAlive < wave.maxAlive) {
+        const currentHeavy = this.getActiveHeavyCount();
+        const spec = pickWaveSpawnSpec(this.dayIndex, isNight, currentHeavy, wave.maxHeavy);
+        const laneCounts = this.getActiveLaneCounts();
+        const lane = pickLeastCrowdedLane(laneCounts);
+        this.spawnEnemy(spec.kind, spec.variant, undefined, undefined, 1, lane);
 
-        const dayInterval = Math.max(1.35, 3.3 - this.dayIndex * 0.28);
-        const interval = isNight ? dayInterval / NIGHT_SPAWN_MULTIPLIER : dayInterval;
-        this.spawnTimer = isBossNight ? interval * 1.35 : interval * (0.78 + Math.random() * 0.42);
+        // Occasionally spawn a second enemy in a DIFFERENT lane to form readable multi-lane packs
+        if (
+          activeAlive + 1 < wave.maxAlive &&
+          Math.random() < wave.packChance
+        ) {
+          const lane2 = pickLeastCrowdedLane(this.getActiveLaneCounts(), [lane]);
+          const spec2 = pickWaveSpawnSpec(this.dayIndex, isNight, this.getActiveHeavyCount(), wave.maxHeavy);
+          this.spawnEnemy(spec2.kind, spec2.variant, undefined, YARD_Z_FAR + 1.2 + Math.random() * 1.4, 1, lane2);
+        }
+
+        this.spawnTimer = wave.spawnInterval * (0.84 + Math.random() * 0.36);
       }
     }
 
@@ -1188,21 +1266,23 @@ export class GameEngine {
       if (dangerDrone) this.triggerJammer();
     }
 
-    // Turret muzzle, recoil & laser sight
+    // Turret muzzle, barrel-only recoil & laser sight from real barrel tip!
     if (this.muzzleTimer > 0) {
       this.muzzleTimer -= dt;
       if (this.muzzleTimer <= 0) this.yard.muzzleFlash.visible = false;
     }
     this.turretRecoil = Math.max(0, this.turretRecoil - dt * 1.4);
-    this.yard.turretHead.position.z = this.turretRecoil * 0.5;
+    this.yard.turretBarrelMain.position.z = 0.72 - this.turretRecoil * 0.38;
+    this.yard.turretBarrelSecond.position.z = 0.70 - this.turretRecoil * 0.38;
 
     const aim = this.getAimPoint();
     this.aimTurretAt(aim.point);
     if (this.mods.laserSight) {
+      const mPos = this.getMuzzleWorldPos();
       this.yard.laserLine.visible = true;
       const arr = (this.yard.laserLine.geometry.attributes.position as THREE.BufferAttribute)
         .array as Float32Array;
-      arr[0] = 0.42; arr[1] = 1.94; arr[2] = -1.75;
+      arr[0] = mPos.x; arr[1] = mPos.y; arr[2] = mPos.z;
       arr[3] = aim.point.x; arr[4] = aim.point.y; arr[5] = aim.point.z;
       this.yard.laserLine.geometry.attributes.position.needsUpdate = true;
     } else {
@@ -1339,12 +1419,31 @@ export class GameEngine {
       }
 
       e.pos.z += spd * dt;
-      // Gentle lateral weave toward house center
-      const xTarget = Math.max(-3.0, Math.min(3.0, e.pos.x * 0.992));
-      const weave = e.kind === 'fox' || e.kind === 'bird' || e.kind === 'quadcopter'
-        ? Math.sin(this.clockTime * 2.4 + e.swaySeed) * 1.15 * dt
-        : 0;
-      e.pos.x = Math.max(YARD_X_MIN + 0.5, Math.min(YARD_X_MAX - 0.5, xTarget + weave));
+      // Follow assigned 5-lane corridor instead of collapsing into x = 0!
+      const laneTargetX = e.kind === 'boss_tree' ? 0 : getLaneX(e.laneIndex, e.pos.z);
+      const weave =
+        e.kind === 'fox' || e.kind === 'bird' || e.kind === 'quadcopter'
+          ? Math.sin(this.clockTime * 2.2 + e.swaySeed) * 0.48
+          : 0;
+      const desiredX = laneTargetX + weave;
+      let nextX = e.pos.x + (desiredX - e.pos.x) * Math.min(1, dt * 2.4);
+
+      // Soft lateral separation so small mobs never hide inside bears / large zombies
+      if (!e.flying && e.kind !== 'boss_tree') {
+        for (const other of this.enemies) {
+          if (other.id === e.id || other.dead || other.flying || other.isSnowmanSite) continue;
+          const dz = Math.abs(e.pos.z - other.pos.z);
+          if (dz < 1.35) {
+            const dx = e.pos.x - other.pos.x;
+            const minSep = (e.rig.width + other.rig.width) * 0.62;
+            if (Math.abs(dx) < minSep) {
+              const pushDir = dx === 0 ? (e.id < other.id ? -1 : 1) : Math.sign(dx);
+              nextX += pushDir * (minSep - Math.abs(dx)) * Math.min(1, dt * 5.0);
+            }
+          }
+        }
+      }
+      e.pos.x = Math.max(YARD_X_MIN + 0.5, Math.min(YARD_X_MAX - 0.5, nextX));
 
       // Keep flying units above ground
       if (e.flying) {
@@ -1509,20 +1608,13 @@ export class GameEngine {
   }
 
   private emitHud(): void {
-    const living = this.enemies.filter((e) => !e.dead);
-    const totalCount = living.length;
-    const largeCount = living.filter(
-      (e) => e.variant === 'large' || e.kind === 'bear' || e.kind === 'boss_tree'
-    ).length;
-    const fastCount = living.filter(
-      (e) => e.variant === 'fast' || e.kind === 'fox' || e.kind === 'bird'
-    ).length;
-
     if (this.heat >= OVERHEAT_SHOW_THRESHOLD || this.overheated) {
       this.overheatBarVisible = true;
     } else if (this.heat < 0.56) {
       this.overheatBarVisible = false;
     }
+
+    const activeTripwires = this.yard.tripwires.filter((t) => t.active).length;
 
     const snap: HudSnapshot = {
       phase: this.phase,
@@ -1538,9 +1630,12 @@ export class GameEngine {
       heatRatio: this.heat,
       overheated: this.overheated,
       showOverheat: this.overheatBarVisible,
-      totalCount,
-      largeCount,
-      fastCount,
+      ownedUpgrades: [...this.ownedUpgrades],
+      heavyAmmo: this.heavyAmmo,
+      doubleBarrelActive: this.doubleBarrelActive,
+      jammerReady: this.jammerReady,
+      activeTripwires,
+      isTouchDevice: this.isTouchDevice,
       lockedRect: this.computeLockedScreenRect(),
     };
     this.callbacks.onHudUpdate(snap);

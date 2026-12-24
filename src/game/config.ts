@@ -21,9 +21,9 @@ export const POST_HIT_SPAWN_PAUSE_MIN = 5.0; // hidden from UI
 export const POST_HIT_SPAWN_PAUSE_MAX = 7.0; // hidden from UI
 
 export const TOTAL_DAYS = 7; // Day index 0..6 (Day 5 => idx 4, Day 7 => idx 6)
-export const DAY_WAVE_DURATION = 38; // seconds of daytime defense
-export const NIGHT_WAVE_DURATION = 46; // seconds of night defense
-export const NIGHT_SPAWN_MULTIPLIER = 2.5; // 2-3x more mobs at night
+export const DAY_WAVE_DURATION = 30; // seconds of daytime defense
+export const NIGHT_WAVE_DURATION = 36; // seconds of night defense
+export const NIGHT_SPAWN_MULTIPLIER = 1.65; // calibrated for 5-lane intense yet fair nights
 
 export const HEAVY_RIFLE_SHOTS_PER_SHIFT = 10;
 export const HEAVY_RIFLE_BOSS_DAMAGE = 95;
@@ -43,15 +43,15 @@ export function formatGameDate(dayIndex: number): string {
 }
 
 export const ENEMY_STATS = {
-  zombie: { hp: 25, speed: 1.55, reward: 15, flying: false, height: 1.9, width: 0.9 },
-  fox: { hp: 16, speed: 3.15, reward: 10, flying: false, height: 0.8, width: 0.85 },
-  hedgehog: { hp: 12, speed: 2.3, reward: 10, flying: false, height: 0.55, width: 0.7 },
-  bird: { hp: 10, speed: 3.4, reward: 10, flying: true, height: 0.65, width: 1.1 },
-  quadcopter: { hp: 20, speed: 2.6, reward: 15, flying: true, height: 0.65, width: 1.15 },
-  snowman: { hp: 45, speed: 1.3, reward: 20, flying: false, height: 2.25, width: 1.05 },
-  bear: { hp: 75, speed: 1.45, reward: 10, flying: false, height: 1.65, width: 1.3 },
-  spruce: { hp: 50, speed: 1.25, reward: 18, flying: false, height: 2.85, width: 1.45 },
-  boss_tree: { hp: 600, speed: 0.55, reward: 150, flying: false, height: 5.4, width: 3.0 },
+  zombie: { hp: 25, speed: 1.25, reward: 15, flying: false, height: 1.9, width: 0.9 },
+  fox: { hp: 14, speed: 2.15, reward: 10, flying: false, height: 0.8, width: 0.85 },
+  hedgehog: { hp: 11, speed: 1.65, reward: 10, flying: false, height: 0.55, width: 0.7 },
+  bird: { hp: 9, speed: 2.35, reward: 10, flying: true, height: 0.65, width: 1.1 },
+  quadcopter: { hp: 18, speed: 1.95, reward: 15, flying: true, height: 0.65, width: 1.15 },
+  snowman: { hp: 42, speed: 1.05, reward: 20, flying: false, height: 2.25, width: 1.05 },
+  bear: { hp: 55, speed: 1.05, reward: 10, flying: false, height: 1.65, width: 1.3 },
+  spruce: { hp: 40, speed: 1.0, reward: 18, flying: false, height: 2.85, width: 1.45 },
+  boss_tree: { hp: 510, speed: 0.44, reward: 150, flying: false, height: 5.4, width: 3.0 },
 } as const;
 
 export const VARIANT_STATS = {

@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="color-scheme" content="dark">
   <title>CAM 07 — Merry Last Christmas</title>
 </head>
@@ -10,7 +10,7 @@
   <div id="app">
     <canvas id="game-canvas"></canvas>
 
-    <!-- Target lock reticle (only visible after right-click lock) -->
+    <!-- Target lock reticle (only visible after right-click / touch double-tap lock) -->
     <div id="target-box" class="hidden" aria-hidden="true"></div>
 
     <!-- Subtle aim dot when aiming manually / left-clicking without lock -->
@@ -44,11 +44,24 @@
       </div>
     </div>
 
-    <!-- Bottom-right HUD: ОБЩ / КРП / БСР -->
+    <!-- Touch-only active ability triggers (shown only on touch devices for owned upgrades) -->
+    <div id="touch-actions" class="hidden">
+      <button id="btn-touch-heavy" type="button" class="touch-btn hidden" aria-label="Heavy Rifle">
+        <span class="touch-btn-key">HVY</span>
+        <span id="touch-heavy-count" class="touch-btn-count">0</span>
+      </button>
+      <button id="btn-touch-jammer" type="button" class="touch-btn hidden" aria-label="EMP Jammer">
+        <span class="touch-btn-key">EMP</span>
+      </button>
+      <button id="btn-touch-reload" type="button" class="touch-btn" aria-label="Reload">
+        <span class="touch-btn-key">R</span>
+      </button>
+    </div>
+
+    <!-- Bottom-right HUD: Coins + Owned upgrade pictograms (NO enemy counters) -->
     <div id="hud-bottom-right" class="hud-corner hidden">
-      <div class="stat-line"><span class="stat-key">ОБЩ</span> <span id="stat-total">0</span></div>
-      <div class="stat-line"><span class="stat-key">КРП</span> <span id="stat-large">0</span></div>
-      <div class="stat-line"><span class="stat-key">БСР</span> <span id="stat-fast">0</span></div>
+      <div id="hud-upgrades" class="upgrade-rack" aria-label="Upgrades"></div>
+      <div id="hud-coins" class="coins-readout" aria-label="Coins">¤ 0</div>
     </div>
 
     <!-- Connection / Start screen (black screen + top HUD + connect button) -->
@@ -70,12 +83,12 @@
       </div>
     </div>
 
-    <!-- Game Over static screen overlay (invisible until full static sets in) -->
+    <!-- Game Over static screen overlay -->
     <div id="gameover-screen" class="hidden">
       <button id="btn-retry" type="button">ПЕРЕПОДКЛЮЧЕНИЕ</button>
     </div>
 
-    <!-- Victory screen overlay (shown after fireworks run a bit) -->
+    <!-- Victory screen overlay -->
     <div id="victory-screen" class="hidden">
       <button id="btn-replay" type="button">НОВАЯ ЗАПИСЬ</button>
     </div>
