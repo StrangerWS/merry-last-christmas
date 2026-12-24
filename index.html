@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="color-scheme" content="dark">
+  <title>CAM 07 — Merry Last Christmas</title>
+  <script type="module" crossorigin src="./assets/index-DMeD3f0m.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-D9K1wH90.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Target lock reticle (only visible after right-click / touch double-tap lock) -->
+    <div id="target-box" class="hidden" aria-hidden="true"></div>
+
+    <!-- Subtle aim dot when aiming manually / left-clicking without lock -->
+    <div id="aim-crosshair" class="hidden" aria-hidden="true"></div>
+
+    <!-- Damage / flash overlay -->
+    <div id="damage-flash" aria-hidden="true"></div>
+
+    <!-- Top-left HUD: CAM 07 + 3 white HP bars in ONE horizontal line -->
+    <div id="hud-top-left" class="hud-corner">
+      <div class="cam-label">CAM 07</div>
+      <div id="hp-bar-row" class="hp-row" role="status" aria-label="HP">
+        <div class="hp-seg" data-seg="0"></div>
+        <div class="hp-seg" data-seg="1"></div>
+        <div class="hp-seg" data-seg="2"></div>
+      </div>
+    </div>
+
+    <!-- Top-right HUD: Date 2026-12-DD -->
+    <div id="hud-top-right" class="hud-corner">
+      <div id="hud-date" class="date-label">2026-12-25</div>
+    </div>
+
+    <!-- Bottom-left HUD: Overheat bar ABOVE reload progress bar (NO bullet count) -->
+    <div id="hud-bottom-left" class="hud-corner hidden">
+      <div id="overheat-wrap" class="bar-wrap overheat-wrap hidden">
+        <div id="overheat-fill" class="bar-fill overheat-fill"></div>
+      </div>
+      <div id="reload-wrap" class="bar-wrap reload-wrap">
+        <div id="reload-fill" class="bar-fill reload-fill ready"></div>
+      </div>
+    </div>
+
+    <!-- Touch-only active ability triggers (shown only on touch devices for owned upgrades) -->
+    <div id="touch-actions" class="hidden">
+      <button id="btn-touch-heavy" type="button" class="touch-btn hidden" aria-label="Heavy Rifle">
+        <span class="touch-btn-key">HVY</span>
+        <span id="touch-heavy-count" class="touch-btn-count">0</span>
+      </button>
+      <button id="btn-touch-jammer" type="button" class="touch-btn hidden" aria-label="EMP Jammer">
+        <span class="touch-btn-key">EMP</span>
+      </button>
+      <button id="btn-touch-reload" type="button" class="touch-btn" aria-label="Reload">
+        <span class="touch-btn-key">R</span>
+      </button>
+    </div>
+
+    <!-- Bottom-right HUD: Coins + Owned upgrade pictograms (NO enemy counters) -->
+    <div id="hud-bottom-right" class="hud-corner hidden">
+      <div id="hud-upgrades" class="upgrade-rack" aria-label="Upgrades"></div>
+      <div id="hud-coins" class="coins-readout" aria-label="Coins">¤ 0</div>
+    </div>
+
+    <!-- Connection / Start screen (black screen + top HUD + connect button) -->
+    <div id="connect-screen">
+      <button id="btn-connect" type="button">ПОДКЛЮЧИТЬСЯ К КАМЕРЕ</button>
+    </div>
+
+    <!-- Between-night upgrade shop overlay -->
+    <div id="shop-screen" class="hidden">
+      <div class="shop-terminal">
+        <div class="shop-header">
+          <span class="shop-title" id="shop-title">ТЕРМИНАЛ СНАБЖЕНИЯ</span>
+          <span class="shop-coins" id="shop-coins">0</span>
+        </div>
+        <div class="shop-grid" id="shop-cards"></div>
+        <div class="shop-footer">
+          <button id="btn-shop-skip" type="button" class="shop-skip-btn">ПРОПУСТИТЬ (+1)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game Over static screen overlay -->
+    <div id="gameover-screen" class="hidden">
+      <button id="btn-retry" type="button">ПЕРЕПОДКЛЮЧЕНИЕ</button>
+    </div>
+
+    <!-- Victory screen overlay -->
+    <div id="victory-screen" class="hidden">
+      <button id="btn-replay" type="button">НОВАЯ ЗАПИСЬ</button>
+    </div>
+  </div>
+</body>
+</html>
