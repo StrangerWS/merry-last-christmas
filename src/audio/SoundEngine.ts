@@ -290,4 +290,54 @@ export class SoundEngine {
     src.start(t);
     src.stop(t + 0.15);
   }
+
+  public playIrClick(): void {
+    if (this.muted || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    // Mechanical dual-click simulating a CCTV IR-cut filter engaging
+    for (const delay of [0, 0.085]) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(delay === 0 ? 190 : 320, t + delay);
+      osc.frequency.exponentialRampToValueAtTime(90, t + delay + 0.035);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.09, t + delay);
+      g.gain.exponentialRampToValueAtTime(0.001, t + delay + 0.04);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t + delay);
+      osc.stop(t + delay + 0.045);
+    }
+    // Brief subtle IR capacitor whine
+    const whine = this.ctx.createOscillator();
+    whine.type = 'sine';
+    whine.frequency.setValueAtTime(1400, t + 0.09);
+    whine.frequency.exponentialRampToValueAtTime(2200, t + 0.52);
+    const wg = this.ctx.createGain();
+    wg.gain.setValueAtTime(0.015, t + 0.09);
+    wg.gain.exponentialRampToValueAtTime(0.0008, t + 0.55);
+    whine.connect(wg);
+    wg.connect(this.ctx.destination);
+    whine.start(t + 0.09);
+    whine.stop(t + 0.58);
+  }
+
+  public playFenceCrack(shatter = false): void {
+    if (this.muted || !this.ctx || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(shatter ? 360 : 520, t);
+    f.Q.value = shatter ? 0.6 : 1.1;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(shatter ? 0.22 : 0.09, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + (shatter ? 0.34 : 0.11));
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.ctx.destination);
+    src.start(t);
+    src.stop(t + (shatter ? 0.36 : 0.12));
+  }
 }

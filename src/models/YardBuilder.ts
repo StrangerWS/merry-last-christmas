@@ -7,6 +7,21 @@ import {
   SnowTrackCanvas,
 } from '../graphics/snowTracks';
 import type { BearTrapProp, TripwireProp } from '../game/types';
+import { LANE_FAR_X } from '../game/waves';
+import { BASE_FENCE_SECTION_HP, YARD_Z_FENCE } from '../game/config';
+
+export interface FenceSection {
+  lane: number;
+  xCenter: number;
+  width: number;
+  group: THREE.Group;
+  intactMesh: THREE.Mesh;
+  brokenMesh: THREE.Group;
+  hp: number;
+  maxHp: number;
+  shake: number;
+  broken: boolean;
+}
 
 export interface YardObjects {
   root: THREE.Group;
@@ -42,6 +57,7 @@ export interface YardObjects {
 
   tripwires: TripwireProp[];
   bearTraps: BearTrapProp[];
+  fenceSections: FenceSection[];
 
   snowParticles: THREE.Points;
   snowVelocities: Float32Array;
@@ -53,6 +69,9 @@ export interface YardObjects {
 
   updateDecorLights: (time: number) => void;
   updateSnow: (dt: number, heavy: boolean) => void;
+  updateFenceVisuals: (dt: number) => void;
+  resetFence: (hpPerSection: number) => void;
+  setTimeOfDay: (duskT: number, irT: number, hasFloodlight: boolean, hasIr: boolean) => void;
   setDayNight: (isNight: boolean, hasFloodlight: boolean, hasIr: boolean) => void;
 }
 
@@ -316,11 +335,77 @@ export function buildYard(
 
   root.add(overhangGroup);
 
-  // ---- Back Yard Fence, Shed, Pine Treeline & Snowdrifts ----
-  const fenceMat = new THREE.MeshLambertMaterial({ map: textures.fenceWood });
-  const backFence = new THREE.Mesh(new THREE.BoxGeometry(21, 1.55, 0.2), fenceMat);
-  backFence.position.set(0, 0.77, -27.5);
-  root.add(backFence);
+  // ---- Back Yard Fence (5 breakable lane panels + solid side wings), Shed, Pine Treeline ----
+  const fenceMat = new THREE.MeshLambertMaterial({ map: textures.fenceWood, color: 0xd0c2b2 });
+  const brokenWoodMat = new THREE.MeshLambertMaterial({ map: textures.darkTimber, color: 0x9b7e66 });
+
+  // Solid outer wings closing left and right sides of the yard perimeter
+  const wingL = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.55, 0.2), fenceMat);
+  wingL.position.set(-8.2, 0.77, YARD_Z_FENCE);
+  root.add(wingL);
+
+  const wingR = new THREE.Mesh(new THREE.BoxGeometry(4.7, 1.55, 0.2), fenceMat);
+  wingR.position.set(8.1, 0.77, YARD_Z_FENCE);
+  root.add(wingR);
+
+  // 5 individual breakable fence sections aligned with the 5 approach lanes!
+  const fenceSections: FenceSection[] = [];
+  for (let i = 0; i < LANE_FAR_X.length; i++) {
+    const cx = LANE_FAR_X[i];
+    const width = i === 4 ? 2.15 : 2.35;
+    const g = new THREE.Group();
+    g.position.set(cx, 0, YARD_Z_FENCE);
+
+    // Side posts that remain standing when broken
+    const postL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.65, 0.18), brokenWoodMat);
+    postL.position.set(-width * 0.5, 0.82, 0);
+    const postR = postL.clone();
+    postR.position.x = width * 0.5;
+    g.add(postL, postR);
+
+    const intactMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(width - 0.08, 1.52, 0.16),
+      new THREE.MeshLambertMaterial({ map: textures.fenceWood, color: 0xd4c6b4 })
+    );
+    intactMesh.position.y = 0.76;
+    g.add(intactMesh);
+
+    const brokenMesh = new THREE.Group();
+    brokenMesh.visible = false;
+    // Jagged splintered stubs + fallen plank debris in the snow
+    for (let s = -1; s <= 1; s++) {
+      const stub = new THREE.Mesh(
+        new THREE.BoxGeometry(0.28, 0.34 + Math.abs(s) * 0.14, 0.12),
+        brokenWoodMat
+      );
+      stub.position.set(s * 0.62, 0.18, 0);
+      stub.rotation.z = s * 0.18;
+      brokenMesh.add(stub);
+
+      const plank = new THREE.Mesh(
+        new THREE.BoxGeometry(0.85, 0.09, 0.22),
+        brokenWoodMat
+      );
+      plank.position.set(s * 0.45, 0.06, 0.75 + Math.abs(s) * 0.35);
+      plank.rotation.y = s * 0.55 + 0.2;
+      brokenMesh.add(plank);
+    }
+    g.add(brokenMesh);
+
+    root.add(g);
+    fenceSections.push({
+      lane: i,
+      xCenter: cx,
+      width,
+      group: g,
+      intactMesh,
+      brokenMesh,
+      hp: BASE_FENCE_SECTION_HP,
+      maxHp: BASE_FENCE_SECTION_HP,
+      shake: 0,
+      broken: false,
+    });
+  }
 
   const leftFence = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.55, 16), fenceMat);
   leftFence.position.set(-10.4, 0.77, -20.0);
@@ -794,46 +879,99 @@ export function buildYard(
     snowParticles.geometry.attributes.position.needsUpdate = true;
   };
 
-  const setDayNight = (isNight: boolean, hasFloodlight: boolean, hasIr: boolean) => {
-    if (isNight) {
-      scene.background = new THREE.Color(0x152538);
-      fog.color.setHex(0x192c40);
-      fog.density = hasFloodlight ? 0.013 : hasIr ? 0.015 : 0.016;
-      ambientLight.color.setHex(hasIr ? 0x9cd6b8 : 0x8cb8dc);
-      ambientLight.groundColor.setHex(0x3f546b);
-      ambientLight.intensity = hasIr ? 1.4 : hasFloodlight ? 1.32 : 1.25;
-      dirLight.color.setHex(0xc2dcf5);
-      dirLight.intensity = hasIr ? 1.2 : 1.0;
-      irLight.intensity = hasIr ? 2.6 : 2.1;
-      nightCameraLight.intensity = hasIr ? 1.5 : 1.15;
-      windowLight.intensity = 1.25;
-      porchLanternLight.intensity = 1.15;
-      sunDisc.visible = false;
-      moonMesh.visible = true;
-      skyStars.visible = true;
-      floodlight.intensity = hasFloodlight ? 1.65 : 0;
-      floodlightBulb.visible = hasFloodlight;
-      floodlightCone.visible = hasFloodlight;
-    } else {
-      scene.background = new THREE.Color(0x9fb8d4);
-      fog.color.setHex(0xb8cce0);
-      fog.density = 0.018;
-      ambientLight.color.setHex(0xdceafa);
-      ambientLight.groundColor.setHex(0x6e8298);
-      ambientLight.intensity = 1.42;
-      dirLight.color.setHex(0xfff3de);
-      dirLight.intensity = 1.5;
-      irLight.intensity = 0;
-      nightCameraLight.intensity = 0;
-      windowLight.intensity = 0.9;
-      porchLanternLight.intensity = 0.75;
-      sunDisc.visible = true;
-      moonMesh.visible = false;
-      skyStars.visible = false;
-      floodlight.intensity = 0;
-      floodlightBulb.visible = false;
-      floodlightCone.visible = false;
+  const dayBg = new THREE.Color(0x9fb8d4);
+  const duskBg = new THREE.Color(0x364863);
+  const nightBg = new THREE.Color(0x0d1c28);
+  const dayFog = new THREE.Color(0xb8cce0);
+  const duskFog = new THREE.Color(0x3d4f6a);
+  const nightFog = new THREE.Color(0x132630);
+  const dayAmbSky = new THREE.Color(0xdceafa);
+  const nightAmbSky = new THREE.Color(0x88c8b0);
+  const dayAmbGnd = new THREE.Color(0x6e8298);
+  const nightAmbGnd = new THREE.Color(0x2f4844);
+  const dayDirCol = new THREE.Color(0xfff3de);
+  const nightDirCol = new THREE.Color(0xb4e0cc);
+  const tmpBg = new THREE.Color();
+
+  const updateFenceVisuals = (dt: number) => {
+    for (const s of fenceSections) {
+      if (s.broken) {
+        s.intactMesh.visible = false;
+        s.brokenMesh.visible = true;
+        continue;
+      }
+      s.intactMesh.visible = true;
+      s.brokenMesh.visible = false;
+      const dmgRatio = 1 - Math.max(0, s.hp / Math.max(1, s.maxHp));
+      s.shake = Math.max(0, s.shake - dt * 5.0);
+      const jitter = s.shake > 0 ? Math.sin(performance.now() * 0.06) * s.shake * 0.14 : 0;
+      s.intactMesh.rotation.x = dmgRatio * 0.24 + jitter;
+      s.intactMesh.rotation.z = dmgRatio * (s.lane % 2 === 0 ? 0.06 : -0.06);
+      const mat = s.intactMesh.material as THREE.MeshLambertMaterial;
+      mat.emissive.setRGB(s.shake * 0.35, s.shake * 0.16, 0);
     }
+  };
+
+  const resetFence = (hpPerSection: number) => {
+    for (const s of fenceSections) {
+      s.maxHp = hpPerSection;
+      s.hp = hpPerSection;
+      s.broken = false;
+      s.shake = 0;
+      s.intactMesh.visible = true;
+      s.intactMesh.rotation.set(0, 0, 0);
+      s.brokenMesh.visible = false;
+      (s.intactMesh.material as THREE.MeshLambertMaterial).emissive.setRGB(0, 0, 0);
+    }
+  };
+
+  const setTimeOfDay = (duskT: number, irT: number, hasFloodlight: boolean, hasIr: boolean) => {
+    const d = Math.max(0, Math.min(1, duskT));
+    const ir = Math.max(0, Math.min(1, irT));
+
+    // Smooth day -> dusk -> deep night sky & fog
+    if (d < 0.55) {
+      const k = d / 0.55;
+      tmpBg.copy(dayBg).lerp(duskBg, k);
+      fog.color.copy(dayFog).lerp(duskFog, k);
+    } else {
+      const k = (d - 0.55) / 0.45;
+      tmpBg.copy(duskBg).lerp(nightBg, k);
+      fog.color.copy(duskFog).lerp(nightFog, k);
+    }
+    scene.background = tmpBg;
+    fog.density = THREE.MathUtils.lerp(0.018, hasFloodlight ? 0.013 : hasIr ? 0.015 : 0.016, Math.max(d, ir));
+
+    // Ambient dips gently through dusk then rises crisply with IR illumination
+    const baseAmb = THREE.MathUtils.lerp(1.42, 0.36, d);
+    const targetIrAmb = hasIr ? 1.48 : hasFloodlight ? 1.38 : 1.28;
+    ambientLight.intensity = THREE.MathUtils.lerp(baseAmb, targetIrAmb, ir);
+    ambientLight.color.copy(dayAmbSky).lerp(hasIr ? new THREE.Color(0x9be2c0) : nightAmbSky, Math.max(d * 0.4, ir));
+    ambientLight.groundColor.copy(dayAmbGnd).lerp(nightAmbGnd, Math.max(d * 0.5, ir));
+
+    const baseDir = THREE.MathUtils.lerp(1.5, 0.32, d);
+    dirLight.intensity = THREE.MathUtils.lerp(baseDir, hasIr ? 1.25 : 1.02, ir);
+    dirLight.color.copy(dayDirCol).lerp(nightDirCol, Math.max(d * 0.5, ir));
+
+    // Camera IR flood lights fade in once IR-cut filter clicks
+    irLight.intensity = ir * (hasIr ? 2.8 : 2.25);
+    nightCameraLight.intensity = ir * (hasIr ? 1.55 : 1.22);
+
+    // Warm house lights glow up organically as evening falls
+    windowLight.intensity = THREE.MathUtils.lerp(0.9, 1.35, d);
+    porchLanternLight.intensity = THREE.MathUtils.lerp(0.75, 1.2, d);
+
+    sunDisc.visible = d < 0.45;
+    moonMesh.visible = d > 0.5;
+    skyStars.visible = d > 0.55;
+
+    floodlight.intensity = hasFloodlight ? ir * 1.65 : 0;
+    floodlightBulb.visible = hasFloodlight && ir > 0.2;
+    floodlightCone.visible = hasFloodlight && ir > 0.2;
+  };
+
+  const setDayNight = (isNight: boolean, hasFloodlight: boolean, hasIr: boolean) => {
+    setTimeOfDay(isNight ? 1 : 0, isNight ? 1 : 0, hasFloodlight, hasIr);
   };
 
   return {
@@ -866,6 +1004,7 @@ export function buildYard(
     aaFlash,
     tripwires,
     bearTraps,
+    fenceSections,
     snowParticles,
     snowVelocities,
     snowMat,
@@ -874,6 +1013,9 @@ export function buildYard(
     sunDisc,
     updateDecorLights,
     updateSnow,
+    updateFenceVisuals,
+    resetFence,
+    setTimeOfDay,
     setDayNight,
   };
 }

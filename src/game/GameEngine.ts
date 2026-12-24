@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {
+  BASE_FENCE_SECTION_HP,
   BASE_FIRE_RATE,
   BASE_MAGAZINE_SIZE,
   BASE_MAX_HP,
@@ -13,6 +14,7 @@ import {
   JAMMER_SLOW_DURATION,
   JAMMER_SLOW_FACTOR,
   KNOCKBACK_DISTANCE,
+  NIGHT_TRANSITION_DURATION,
   OVERHEAT_BULLETS,
   OVERHEAT_COOL_RATE,
   OVERHEAT_LOCKOUT_COOL_RATE,
@@ -26,8 +28,10 @@ import {
   YARD_X_MIN,
   YARD_Z_BREACH,
   YARD_Z_FAR,
+  YARD_Z_FENCE,
 } from './config';
 import {
+  clampGroundPosition,
   computeEnemyStats,
   getLaneX,
   getWaveProfile,
@@ -156,6 +160,15 @@ export class GameEngine {
   private shakeIntensity = 0;
   private snowRefillTimer = 0;
   private nightBlend = 0;
+  private duskBlend = 0;
+  private irBlend = 0;
+  private nightTransitionElapsed = 0;
+  private nightTransitionActive = false;
+  private irClickedForNight = false;
+  private irPulse = 0;
+  private flyingSpawnedThisShift = 0;
+  private shiftSpawnCount = 0;
+  private fenceCrackCooldown = 0;
 
   // Input (strict mouse vs touch separation)
   private pointerNdc = new THREE.Vector2(0, 0);
@@ -204,6 +217,7 @@ export class GameEngine {
 
   private bindEvents(): void {
     window.addEventListener('resize', this.resize);
+    window.visualViewport?.addEventListener('resize', this.resize);
     this.canvas.addEventListener('contextmenu', this.onContextMenu);
     this.canvas.addEventListener('pointermove', this.onPointerMove);
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
@@ -215,6 +229,7 @@ export class GameEngine {
     this.running = false;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.resize);
+    window.visualViewport?.removeEventListener('resize', this.resize);
     this.canvas.removeEventListener('contextmenu', this.onContextMenu);
     this.canvas.removeEventListener('pointermove', this.onPointerMove);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
@@ -225,12 +240,38 @@ export class GameEngine {
   }
 
   private resize = (): void => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.camera.aspect = w / Math.max(1, h);
+    const w = Math.max(1, this.canvas.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.canvas.clientHeight || window.innerHeight);
+    this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.post.resize(w, h);
   };
+
+  /**
+   * Projects a 3D world point onto DOM viewport pixels accounting for BOTH
+   * the actual canvas bounding box (mobile safe areas / toolbars) AND the
+   * barrel distortion inside the CCTV post-processing shader!
+   */
+  private projectWorldToScreen(worldPos: THREE.Vector3): { x: number; y: number; inFront: boolean } {
+    const v = this.tmpVec3.copy(worldPos).project(this.camera);
+    const inFront = v.z >= -1 && v.z <= 1;
+    // Rendered UV inside the low-res target (bottom-up 0..1)
+    const uvX = v.x * 0.5 + 0.5;
+    const uvY = v.y * 0.5 + 0.5;
+    // Inverse approximation of shader: uv = vUv + (vUv*2-1)*(r2*0.022)
+    const cx = uvX * 2 - 1;
+    const cy = uvY * 2 - 1;
+    const r2 = cx * cx + cy * cy;
+    const screenUvX = uvX - cx * (r2 * 0.022);
+    const screenUvY = uvY - cy * (r2 * 0.022);
+
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: rect.left + screenUvX * rect.width,
+      y: rect.top + (1 - screenUvY) * rect.height,
+      inFront,
+    };
+  }
 
   private onContextMenu = (e: MouseEvent): void => {
     e.preventDefault();
@@ -439,16 +480,18 @@ export class GameEngine {
     this.yard.turretBarrelSecond.visible = this.doubleBarrelActive;
     this.yard.turretBarrelHeavy.visible = this.mods.heavyRifle;
     this.yard.laserLine.visible = this.mods.laserSight && (this.phase === 'day' || this.phase === 'night');
-    this.yard.setDayNight(this.phase === 'night', this.mods.floodlight, this.mods.irAmplifier);
+    this.yard.setTimeOfDay(this.duskBlend, this.irBlend, this.mods.floodlight, this.mods.irAmplifier);
   }
 
-  private beginShift(dayIndex: number, phase: 'day' | 'night'): void {
+  private beginShift(dayIndex: number, phase: 'day' | 'night', instantNight = false): void {
     this.dayIndex = Math.max(0, Math.min(TOTAL_DAYS - 1, dayIndex));
     this.phase = phase;
     const wave = getWaveProfile(this.dayIndex, phase === 'night');
     this.waveTimer = wave.duration;
-    this.spawnTimer = phase === 'day' ? 0.65 : 0.45;
+    this.spawnTimer = phase === 'day' ? 0.55 : 0.45;
     this.spawnPauseTimer = 0;
+    this.flyingSpawnedThisShift = 0;
+    this.shiftSpawnCount = 0;
 
     // Refresh shift-based upgrades
     this.doubleBarrelActive = this.mods.doubleBarrel;
@@ -463,6 +506,18 @@ export class GameEngine {
     this.bossSpawned = false;
 
     if (phase === 'day') {
+      this.nightTransitionActive = false;
+      this.nightTransitionElapsed = 0;
+      this.irClickedForNight = false;
+      this.duskBlend = 0;
+      this.irBlend = 0;
+      this.nightBlend = 0;
+      this.irPulse = 0;
+
+      // Restore all 5 breakable back fence panels every morning!
+      const fenceHp = BASE_FENCE_SECTION_HP * (this.mods.fenceSlow ? 2.0 : 1.0);
+      this.yard.resetFence(fenceHp);
+
       // Fresh morning snowfall overlay
       if (this.mods.snowfall) {
         this.tracks.gentlyFillSnow(0.32);
@@ -491,7 +546,26 @@ export class GameEngine {
         }
       }
     } else {
-      // Night starts: clear daytime-only tripwires wait intact; spawn snowman sites & grow existing ones
+      if (instantNight) {
+        this.nightTransitionActive = false;
+        this.nightTransitionElapsed = NIGHT_TRANSITION_DURATION;
+        this.irClickedForNight = true;
+        this.duskBlend = 1;
+        this.irBlend = 1;
+        this.nightBlend = 1;
+        this.irPulse = 0;
+      } else {
+        // Smooth 5-second CCTV dusk -> IR-cut filter click-in transition!
+        this.nightTransitionActive = true;
+        this.nightTransitionElapsed = 0;
+        this.irClickedForNight = false;
+        this.duskBlend = 0;
+        this.irBlend = 0;
+        this.nightBlend = 0;
+        this.irPulse = 0;
+        this.spawnPauseTimer = 3.5; // brief breathing room while dusk fades in
+      }
+      // Night starts: spawn snowman sites & grow existing ones
       this.growOrSpawnNightSnowmen();
       // Day 7 Night: Final Boss Christmas Tree!
       if (this.dayIndex === TOTAL_DAYS - 1) {
@@ -514,12 +588,12 @@ export class GameEngine {
         e.maxHp = Math.max(e.maxHp, e.hp);
       }
     }
-    // Spawn 1–2 new snowman building sites per night
+    // Spawn 1–2 new snowman building sites strictly in clear yard space
     const newSites = this.dayIndex >= 3 ? 2 : 1;
     const activeSites = this.enemies.filter((e) => e.kind === 'snowman' && !e.dead && !e.snowmanActive).length;
     for (let i = 0; i < newSites && activeSites + i < 4; i++) {
-      const sx = (Math.random() - 0.5) * 11.5;
-      const sz = -13.5 - Math.random() * 10.5;
+      const sz = -14.2 - Math.random() * 9.5;
+      const sx = clampGroundPosition((Math.random() - 0.5) * 7.6, sz, 0.7);
       this.spawnEnemy('snowman', 'normal', sx, sz, segGain);
     }
   }
@@ -574,19 +648,18 @@ export class GameEngine {
 
     let foundId: number | null = uniqueHits[0]?.entity.id ?? null;
 
-    // Generous screen-space assist for small flying targets, fast foxes & touch double-tap
+    // Generous screen-space assist using exact distorted CCTV projection
     if (foundId === null) {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
       let bestDist = assistPx;
       for (const e of living) {
-        const center = e.pos.clone();
-        center.y += e.flying ? 0 : e.rig.height * 0.5;
-        center.project(this.camera);
-        if (center.z < -1 || center.z > 1) continue;
-        const sx = (center.x * 0.5 + 0.5) * w;
-        const sy = (-center.y * 0.5 + 0.5) * h;
-        const d = Math.hypot(sx - this.pointerPx.x, sy - this.pointerPx.y);
+        const center = new THREE.Vector3(
+          e.pos.x,
+          e.flying ? e.pos.y : e.pos.y + e.rig.height * 0.5,
+          e.pos.z
+        );
+        const pt = this.projectWorldToScreen(center);
+        if (!pt.inFront) continue;
+        const d = Math.hypot(pt.x - this.pointerPx.x, pt.y - this.pointerPx.y);
         if (d < bestDist) {
           bestDist = d;
           foundId = e.id;
@@ -1096,9 +1169,36 @@ export class GameEngine {
     this.yard.updateDecorLights(this.clockTime);
     this.yard.updateSnow(dt, this.mods.snowfall);
 
-    // Smooth night shader grade
-    const targetNight = this.phase === 'night' ? 1 : 0;
-    this.nightBlend += (targetNight - this.nightBlend) * Math.min(1, dt * 3);
+    // Smooth 5-second CCTV dusk -> mechanical IR-cut click-in -> expressive night vision
+    if (this.phase === 'night' && this.nightTransitionActive) {
+      this.nightTransitionElapsed += dt;
+      const dur = NIGHT_TRANSITION_DURATION;
+      const duskPhaseEnd = dur * 0.68; // 0..3.4s dusk darkening
+      if (this.nightTransitionElapsed <= duskPhaseEnd) {
+        this.duskBlend = Math.min(1, this.nightTransitionElapsed / duskPhaseEnd);
+        this.irBlend = 0;
+        this.nightBlend = 0;
+      } else {
+        if (!this.irClickedForNight) {
+          this.irClickedForNight = true;
+          this.irPulse = 1.0;
+          this.glitchStrength = Math.max(this.glitchStrength, 0.085);
+          this.sound.playIrClick();
+        }
+        this.duskBlend = 1;
+        const irK = Math.min(1, (this.nightTransitionElapsed - duskPhaseEnd) / (dur - duskPhaseEnd));
+        this.irBlend = irK;
+        this.nightBlend = irK;
+        if (irK >= 1) {
+          this.nightTransitionActive = false;
+        }
+      }
+      this.yard.setTimeOfDay(this.duskBlend, this.irBlend, this.mods.floodlight, this.mods.irAmplifier);
+    }
+
+    this.irPulse = Math.max(0, this.irPulse - dt * 2.2);
+    this.fenceCrackCooldown = Math.max(0, this.fenceCrackCooldown - dt);
+    this.yard.updateFenceVisuals(dt);
 
     // Game Over static ramp
     if (this.phase === 'gameover') {
@@ -1127,6 +1227,7 @@ export class GameEngine {
     u.uTime.value = this.clockTime;
     u.uNight.value = this.nightBlend;
     u.uIrBoost.value = this.mods.irAmplifier ? 1 : 0;
+    u.uIrPulse.value = this.irPulse;
     u.uGlitch.value = this.glitchStrength;
     u.uStatic.value = this.staticIntensity;
     u.uEmp.value = this.empVisual;
@@ -1168,7 +1269,7 @@ export class GameEngine {
       this.spawnPauseTimer = Math.max(0, this.spawnPauseTimer - dt);
     }
 
-    // Spawn enemies in balanced multi-lane packs (using shared waves.ts!)
+    // Spawn enemies in balanced multi-lane packs with progressive flying budget
     const isNight = this.phase === 'night';
     const isBossNight = this.dayIndex === TOTAL_DAYS - 1 && isNight;
     const wave = getWaveProfile(this.dayIndex, isNight);
@@ -1177,10 +1278,14 @@ export class GameEngine {
       const activeAlive = this.enemies.filter((e) => !e.dead && !e.isSnowmanSite).length;
       if (this.spawnTimer <= 0 && activeAlive < wave.maxAlive) {
         const currentHeavy = this.getActiveHeavyCount();
-        const spec = pickWaveSpawnSpec(this.dayIndex, isNight, currentHeavy, wave.maxHeavy);
+        const flyingLeft = Math.max(0, wave.flyingBudget - this.flyingSpawnedThisShift);
+        const preferFlying = !isNight && this.shiftSpawnCount < (this.dayIndex >= 3 ? 2 : 1);
+        const spec = pickWaveSpawnSpec(this.dayIndex, isNight, currentHeavy, wave.maxHeavy, Math.random, flyingLeft, preferFlying);
         const laneCounts = this.getActiveLaneCounts();
         const lane = pickLeastCrowdedLane(laneCounts);
-        this.spawnEnemy(spec.kind, spec.variant, undefined, undefined, 1, lane);
+        const spawned = this.spawnEnemy(spec.kind, spec.variant, undefined, undefined, 1, lane);
+        this.shiftSpawnCount++;
+        if (spawned.flying) this.flyingSpawnedThisShift++;
 
         // Occasionally spawn a second enemy in a DIFFERENT lane to form readable multi-lane packs
         if (
@@ -1188,8 +1293,11 @@ export class GameEngine {
           Math.random() < wave.packChance
         ) {
           const lane2 = pickLeastCrowdedLane(this.getActiveLaneCounts(), [lane]);
-          const spec2 = pickWaveSpawnSpec(this.dayIndex, isNight, this.getActiveHeavyCount(), wave.maxHeavy);
-          this.spawnEnemy(spec2.kind, spec2.variant, undefined, YARD_Z_FAR + 1.2 + Math.random() * 1.4, 1, lane2);
+          const fLeft2 = Math.max(0, wave.flyingBudget - this.flyingSpawnedThisShift);
+          const spec2 = pickWaveSpawnSpec(this.dayIndex, isNight, this.getActiveHeavyCount(), wave.maxHeavy, Math.random, fLeft2, false);
+          const s2 = this.spawnEnemy(spec2.kind, spec2.variant, undefined, YARD_Z_FAR + 0.6, 1, lane2);
+          this.shiftSpawnCount++;
+          if (s2.flying) this.flyingSpawnedThisShift++;
         }
 
         this.spawnTimer = wave.spawnInterval * (0.84 + Math.random() * 0.36);
@@ -1418,12 +1526,39 @@ export class GameEngine {
         spd *= 0.25;
       }
 
-      e.pos.z += spd * dt;
-      // Follow assigned 5-lane corridor instead of collapsing into x = 0!
+      // Breakable back fence check for grounded mobs (flying mobs soar right over it!)
+      let blockedByFence = false;
+      if (!e.flying && e.pos.z <= YARD_Z_FENCE - 0.35 && e.pos.z + spd * dt >= YARD_Z_FENCE - 0.65) {
+        const sec = this.yard.fenceSections[e.laneIndex];
+        if (sec && !sec.broken) {
+          e.pos.z = YARD_Z_FENCE - 0.65;
+          blockedByFence = true;
+          const dps =
+            e.kind === 'boss_tree' ? 200 : e.kind === 'bear' || e.kind === 'spruce' || e.variant === 'large' ? 26 : 12;
+          sec.hp -= dps * dt;
+          sec.shake = Math.min(1, sec.shake + dt * 4.5);
+          if (sec.hp <= 0) {
+            sec.hp = 0;
+            sec.broken = true;
+            this.sound.playFenceCrack(true);
+            this.spawnBurst(new THREE.Vector3(sec.xCenter, 0.85, YARD_Z_FENCE), 0x7c583c, 16, 6.2);
+          } else if (this.fenceCrackCooldown <= 0) {
+            this.fenceCrackCooldown = 0.52;
+            this.sound.playFenceCrack(false);
+            this.spawnBurst(new THREE.Vector3(e.pos.x, 0.8, YARD_Z_FENCE), 0x8a6446, 3, 2.8);
+          }
+        }
+      }
+
+      if (!blockedByFence) {
+        e.pos.z += spd * dt;
+      }
+
+      // Follow assigned 5-lane obstacle-free corridor
       const laneTargetX = e.kind === 'boss_tree' ? 0 : getLaneX(e.laneIndex, e.pos.z);
       const weave =
         e.kind === 'fox' || e.kind === 'bird' || e.kind === 'quadcopter'
-          ? Math.sin(this.clockTime * 2.2 + e.swaySeed) * 0.48
+          ? Math.sin(this.clockTime * 2.2 + e.swaySeed) * (e.flying ? 0.55 : 0.25)
           : 0;
       const desiredX = laneTargetX + weave;
       let nextX = e.pos.x + (desiredX - e.pos.x) * Math.min(1, dt * 2.4);
@@ -1435,15 +1570,18 @@ export class GameEngine {
           const dz = Math.abs(e.pos.z - other.pos.z);
           if (dz < 1.35) {
             const dx = e.pos.x - other.pos.x;
-            const minSep = (e.rig.width + other.rig.width) * 0.62;
+            const minSep = (e.rig.width + other.rig.width) * 0.56;
             if (Math.abs(dx) < minSep) {
               const pushDir = dx === 0 ? (e.id < other.id ? -1 : 1) : Math.sign(dx);
-              nextX += pushDir * (minSep - Math.abs(dx)) * Math.min(1, dt * 5.0);
+              nextX += pushDir * (minSep - Math.abs(dx)) * Math.min(1, dt * 4.5);
             }
           }
         }
+        // Hard clearance clamp against house wall, house corner, awning posts & shed!
+        e.pos.x = clampGroundPosition(nextX, e.pos.z, e.rig.width * 0.44);
+      } else {
+        e.pos.x = Math.max(YARD_X_MIN + 0.5, Math.min(YARD_X_MAX - 0.5, nextX));
       }
-      e.pos.x = Math.max(YARD_X_MIN + 0.5, Math.min(YARD_X_MAX - 0.5, nextX));
 
       // Keep flying units above ground
       if (e.flying) {
@@ -1569,41 +1707,48 @@ export class GameEngine {
     const locked = this.getLockedEnemy();
     if (!locked) return null;
 
-    this.tmpBox.setFromObject(locked.rig.root);
-    const min = this.tmpBox.min;
-    const max = this.tmpBox.max;
+    // Use ACTUAL visible world bounds (never Box3.setFromObject which includes hidden snowman tops & inflated hitboxes!)
+    const hw = locked.rig.width * 0.5;
+    let yMin = locked.pos.y;
+    let yMax = locked.pos.y + locked.rig.height;
+    if (locked.flying) {
+      yMin = locked.pos.y - locked.rig.height * 0.52;
+      yMax = locked.pos.y + locked.rig.height * 0.52;
+    } else if (locked.kind === 'snowman') {
+      const visH = locked.snowmanSegments <= 1 ? 1.08 : locked.snowmanSegments === 2 ? 1.65 : 2.28;
+      yMax = locked.pos.y + visH;
+    }
+    const cx = locked.pos.x;
+    const cz = locked.pos.z;
     const corners = [
-      [min.x, min.y, min.z],
-      [max.x, min.y, min.z],
-      [min.x, max.y, min.z],
-      [max.x, max.y, min.z],
-      [min.x, min.y, max.z],
-      [max.x, min.y, max.z],
-      [min.x, max.y, max.z],
-      [max.x, max.y, max.z],
+      [cx - hw, yMin, cz - hw],
+      [cx + hw, yMin, cz - hw],
+      [cx - hw, yMax, cz - hw],
+      [cx + hw, yMax, cz - hw],
+      [cx - hw, yMin, cz + hw],
+      [cx + hw, yMin, cz + hw],
+      [cx - hw, yMax, cz + hw],
+      [cx + hw, yMax, cz + hw],
     ];
 
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const rect = this.canvas.getBoundingClientRect();
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     let visibleAny = false;
-    for (const [cx, cy, cz] of corners) {
-      this.tmpVec3.set(cx, cy, cz).project(this.camera);
-      if (this.tmpVec3.z >= -1 && this.tmpVec3.z <= 1) visibleAny = true;
-      const sx = (this.tmpVec3.x * 0.5 + 0.5) * vw;
-      const sy = (-this.tmpVec3.y * 0.5 + 0.5) * vh;
-      if (sx < minX) minX = sx;
-      if (sx > maxX) maxX = sx;
-      if (sy < minY) minY = sy;
-      if (sy > maxY) maxY = sy;
+    for (const [x, y, z] of corners) {
+      const pt = this.projectWorldToScreen(new THREE.Vector3(x, y, z));
+      if (pt.inFront) visibleAny = true;
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
     }
 
     if (!visibleAny) return null;
-    const pad = 6;
-    const x = Math.max(0, minX - pad);
-    const y = Math.max(0, minY - pad);
-    const w = Math.min(vw - x, Math.max(26, maxX - minX + pad * 2));
-    const h = Math.min(vh - y, Math.max(26, maxY - minY + pad * 2));
+    const pad = 5;
+    const x = Math.max(rect.left, minX - pad);
+    const y = Math.max(rect.top, minY - pad);
+    const w = Math.min(rect.right - x, Math.max(24, maxX - minX + pad * 2));
+    const h = Math.min(rect.bottom - y, Math.max(24, maxY - minY + pad * 2));
     return { x, y, w, h };
   }
 
@@ -1673,8 +1818,8 @@ export class GameEngine {
           shopChoices: this.shopChoices.map((u) => u.id),
         };
       },
-      jumpToShift: (dayIndex: number, phase: 'day' | 'night') => {
-        this.beginShift(dayIndex, phase);
+      jumpToShift: (dayIndex: number, phase: 'day' | 'night', instantNight = false) => {
+        this.beginShift(dayIndex, phase, instantNight);
       },
       openShop: (giveCoins = 900) => {
         this.coins = Math.max(this.coins, giveCoins);
@@ -1720,14 +1865,25 @@ export class GameEngine {
       getEnemyScreenPos: (id: number) => {
         const e = this.enemies.find((en) => en.id === id && !en.dead);
         if (!e) return null;
-        const c = e.pos.clone();
-        c.y += e.flying ? 0 : e.rig.height * 0.5;
-        c.project(this.camera);
-        return {
-          x: (c.x * 0.5 + 0.5) * window.innerWidth,
-          y: (-c.y * 0.5 + 0.5) * window.innerHeight,
-        };
+        const c = new THREE.Vector3(
+          e.pos.x,
+          e.flying ? e.pos.y : e.pos.y + e.rig.height * 0.5,
+          e.pos.z
+        );
+        const pt = this.projectWorldToScreen(c);
+        return { x: pt.x, y: pt.y };
       },
+      getFenceState: () => this.yard.fenceSections.map((s) => ({ lane: s.lane, hp: Math.round(s.hp), broken: s.broken })),
+      getNightState: () => ({
+        duskBlend: Number(this.duskBlend.toFixed(2)),
+        irBlend: Number(this.irBlend.toFixed(2)),
+        nightBlend: Number(this.nightBlend.toFixed(2)),
+        transitionActive: this.nightTransitionActive,
+        flyingSpawned: this.flyingSpawnedThisShift,
+      }),
+      getEnemyPositions: () => this.enemies.filter((e) => !e.dead).map((e) => ({
+        id: e.id, kind: e.kind, lane: e.laneIndex, x: Number(e.pos.x.toFixed(2)), z: Number(e.pos.z.toFixed(2)), flying: e.flying,
+      })),
       clearEnemies: () => {
         for (const e of this.enemies) this.scene.remove(e.rig.root);
         this.enemies = [];

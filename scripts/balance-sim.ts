@@ -5,6 +5,7 @@
  * Run: npm.cmd run sim:balance
  */
 import {
+  BASE_FENCE_SECTION_HP,
   BASE_FIRE_RATE,
   BASE_MAGAZINE_SIZE,
   BASE_MAX_HP,
@@ -24,6 +25,7 @@ import {
   TOTAL_DAYS,
   YARD_Z_BREACH,
   YARD_Z_FAR,
+  YARD_Z_FENCE,
 } from '../src/game/config.ts';
 import {
   computeEnemyStats,
@@ -305,9 +307,13 @@ function simulateCampaign(archetype: Archetype, seed: number) {
       let aaCooldown = 0;
       let teslaTimer = 0;
       let shockTick = 0;
+      let flyingSpawned = 0;
+      let shiftSpawns = 0;
+      const fenceHp = new Array(LANE_COUNT).fill(BASE_FENCE_SECTION_HP * (mods.fenceSlow ? 2.0 : 1.0));
 
       if (!isNight) {
-        // Morning: activate completed snowmen
+        // Morning: restore fence panels & activate completed snowmen
+        fenceHp.fill(BASE_FENCE_SECTION_HP * (mods.fenceSlow ? 2.0 : 1.0));
         for (const e of enemies) {
           if (e.kind === 'snowman' && !e.dead && e.snowmanSegs >= 3 && !e.snowmanActive) {
             e.snowmanActive = true;
@@ -364,18 +370,25 @@ function simulateCampaign(archetype: Archetype, seed: number) {
         waveTimer -= dt;
         if (spawnPause > 0) spawnPause = Math.max(0, spawnPause - dt);
 
-        // Spawning
+        // Spawning with progressive flying quota + morning aerial opener
         if (waveTimer > 0 && spawnPause <= 0) {
           spawnTimer -= dt;
           const alive = enemies.filter((e) => !e.dead && !e.isSnowmanSite).length;
           if (spawnTimer <= 0 && alive < wave.maxAlive) {
             const heavy = enemies.filter((e) => !e.dead && e.isHeavy).length;
-            const spec = pickWaveSpawnSpec(day, isNight, heavy, wave.maxHeavy, rng);
-            spawn(spec.kind, spec.variant);
+            const fLeft = Math.max(0, wave.flyingBudget - flyingSpawned);
+            const preferFly = !isNight && shiftSpawns < (day >= 3 ? 2 : 1);
+            const spec = pickWaveSpawnSpec(day, isNight, heavy, wave.maxHeavy, rng, fLeft, preferFly);
+            const spawned = spawn(spec.kind, spec.variant);
+            shiftSpawns++;
+            if (spawned.flying) flyingSpawned++;
             if (alive + 1 < wave.maxAlive && rng() < wave.packChance) {
               const h2 = enemies.filter((e) => !e.dead && e.isHeavy).length;
-              const s2 = pickWaveSpawnSpec(day, isNight, h2, wave.maxHeavy, rng);
-              spawn(s2.kind, s2.variant, YARD_Z_FAR + 1.4);
+              const fLeft2 = Math.max(0, wave.flyingBudget - flyingSpawned);
+              const s2 = pickWaveSpawnSpec(day, isNight, h2, wave.maxHeavy, rng, fLeft2, false);
+              const sp2 = spawn(s2.kind, s2.variant, YARD_Z_FAR + 0.6);
+              shiftSpawns++;
+              if (sp2.flying) flyingSpawned++;
             }
             spawnTimer = wave.spawnInterval * (0.84 + rng() * 0.36);
           }
@@ -605,7 +618,19 @@ function simulateCampaign(archetype: Archetype, seed: number) {
             spd *= 0.25;
           }
 
-          e.z += spd * dt;
+          // Breakable fence check for ground mobs
+          let blocked = false;
+          if (!e.flying && e.z <= YARD_Z_FENCE - 0.35 && e.z + spd * dt >= YARD_Z_FENCE - 0.65) {
+            if (fenceHp[e.lane] > 0) {
+              e.z = YARD_Z_FENCE - 0.65;
+              blocked = true;
+              const dps = e.kind === 'boss_tree' ? 200 : e.isHeavy ? 26 : 12;
+              fenceHp[e.lane] = Math.max(0, fenceHp[e.lane] - dps * dt);
+            }
+          }
+          if (!blocked) {
+            e.z += spd * dt;
+          }
 
           // Bear traps
           if (!e.flying && !e.trapChecked && traps > 0 && e.z > -12.8 && rng() < 0.35) {

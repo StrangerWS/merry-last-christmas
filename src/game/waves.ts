@@ -6,12 +6,19 @@ import {
   VARIANT_STATS,
   YARD_Z_BREACH,
   YARD_Z_FAR,
+  YARD_Z_FENCE,
 } from './config.ts';
 import type { EnemyKind, EnemyVariant } from './types.ts';
 
-/** 5 distinct yard approach lanes (wide back fence -> spread porch perimeter) */
-export const LANE_FAR_X = [-5.8, -2.9, 0.0, 2.9, 5.8] as const;
-export const LANE_NEAR_X = [-3.2, -1.6, 0.0, 1.6, 3.2] as const;
+/**
+ * 5 obstacle-free yard approach lanes:
+ *   FAR (at breakable back fence z = -27.5, clear of shed at x = 5.8..9.0)
+ *   MID (just before house corner z = -13.6 and awning posts z = -10.2)
+ *   NEAR (between house wall x = -4.02 and awning inner posts x = +3.55)
+ */
+export const LANE_FAR_X = [-4.8, -2.4, 0.0, 2.4, 4.6] as const;
+export const LANE_MID_X = [-2.85, -1.45, 0.0, 1.35, 2.65] as const;
+export const LANE_NEAR_X = [-2.75, -1.4, 0.0, 1.3, 2.55] as const;
 export const LANE_COUNT = LANE_FAR_X.length;
 
 export interface WaveProfile {
@@ -21,6 +28,7 @@ export interface WaveProfile {
   maxHeavy: number;
   packChance: number;
   packSize: number;
+  flyingBudget: number;
 }
 
 export interface ComputedEnemyStats {
@@ -31,11 +39,46 @@ export interface ComputedEnemyStats {
   isHeavy: boolean;
 }
 
+export function getFlyingBudget(dayIndex: number, isNight: boolean): number {
+  const d = Math.max(0, Math.min(6, dayIndex));
+  return isNight ? 3 + d : 2 + d; // Day 1: 2 day / 3 night -> Day 7: 8 day / 9 night
+}
+
 export function getLaneX(laneIndex: number, z: number): number {
   const idx = Math.max(0, Math.min(LANE_COUNT - 1, laneIndex));
-  const span = YARD_Z_BREACH - YARD_Z_FAR;
-  const t = Math.max(0, Math.min(1, (z - YARD_Z_FAR) / Math.max(0.01, span)));
-  return LANE_FAR_X[idx] + (LANE_NEAR_X[idx] - LANE_FAR_X[idx]) * t;
+  const zMid = -13.6;
+  if (z <= zMid) {
+    const t = Math.max(0, Math.min(1, (z - YARD_Z_FAR) / Math.max(0.01, zMid - YARD_Z_FAR)));
+    return LANE_FAR_X[idx] + (LANE_MID_X[idx] - LANE_FAR_X[idx]) * t;
+  }
+  const t = Math.max(0, Math.min(1, (z - zMid) / Math.max(0.01, YARD_Z_BREACH - zMid)));
+  return LANE_MID_X[idx] + (LANE_NEAR_X[idx] - LANE_MID_X[idx]) * t;
+}
+
+/** Hard clearance against house wall, house corner, awning posts, and backyard shed */
+export function clampGroundPosition(x: number, z: number, halfWidth: number): number {
+  let minX = -6.8 + halfWidth;
+  let maxX = 6.8 - halfWidth;
+
+  // Back fence corridor opening (just behind fence panels)
+  if (z < YARD_Z_FENCE + 0.5) {
+    minX = -5.85 + halfWidth;
+    maxX = 5.65 - halfWidth;
+  }
+  // Right backyard tool shed (z in [-23.4, -19.6], x >= 5.8)
+  if (z >= -23.4 && z <= -19.6) {
+    maxX = Math.min(maxX, 5.45 - halfWidth);
+  }
+  // Left house wall + corner (wall face at x = -4.02, ends at z = -12.4)
+  if (z > -13.3) {
+    minX = Math.max(minX, -3.72 + halfWidth);
+  }
+  // Right awning inner support posts (at x = +3.55, z from -9.2 to -1.4)
+  if (z > -10.2) {
+    maxX = Math.min(maxX, 3.22 - halfWidth);
+  }
+
+  return Math.max(minX, Math.min(maxX, x));
 }
 
 export function pickLeastCrowdedLane(
@@ -92,6 +135,7 @@ export function getWaveProfile(dayIndex: number, isNight: boolean): WaveProfile 
     maxHeavy,
     packChance: isBossNight ? 0.08 : isNight ? Math.min(0.28, 0.06 + d * 0.035) : Math.min(0.18, 0.04 + d * 0.02),
     packSize: 2,
+    flyingBudget: getFlyingBudget(d, isNight),
   };
 }
 
@@ -104,7 +148,6 @@ export function computeEnemyStats(
   const vStats = VARIANT_STATS[variant];
   const isSite = kind === 'snowman' && snowmanSegs < 3;
 
-  // Bears & Bosses do NOT triple-multiply HP via variant!
   if (kind === 'bear') {
     return {
       hp: stats.hp,
@@ -159,27 +202,37 @@ export function pickWaveSpawnSpec(
   isNight: boolean,
   currentHeavy: number,
   maxHeavy: number,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  flyingLeft = 99,
+  preferFlying = false
 ): { kind: EnemyKind; variant: EnemyVariant } {
   const d = dayIndex;
   const canSpawnHeavy = currentHeavy < maxHeavy;
+
+  // Early morning aerial opener so flying targets soar over the intact fence first!
+  if (preferFlying && flyingLeft > 0) {
+    return { kind: rng() < 0.5 ? 'bird' : 'quadcopter', variant: 'normal' };
+  }
+
   const r = rng();
+  const flyingChance = flyingLeft > 0 ? Math.min(0.32, 0.14 + d * 0.03) : 0;
 
   let kind: EnemyKind = 'zombie';
-  if (d >= 4 && r < 0.14) {
-    kind = 'spruce';
-  } else if (isNight && canSpawnHeavy && r < 0.25) {
-    kind = 'bear';
-  } else if (r < 0.34) {
-    kind = 'quadcopter';
-  } else if (r < 0.44) {
-    kind = 'bird';
-  } else if (r < 0.58) {
-    kind = 'fox';
-  } else if (r < 0.69) {
-    kind = 'hedgehog';
+  if (r < flyingChance) {
+    kind = rng() < 0.5 ? 'bird' : 'quadcopter';
   } else {
-    kind = 'zombie';
+    const g = rng();
+    if (d >= 4 && g < 0.18) {
+      kind = 'spruce';
+    } else if (isNight && canSpawnHeavy && g < 0.34) {
+      kind = 'bear';
+    } else if (g < 0.50) {
+      kind = 'fox';
+    } else if (g < 0.64) {
+      kind = 'hedgehog';
+    } else {
+      kind = 'zombie';
+    }
   }
 
   let variant: EnemyVariant = 'normal';
@@ -192,7 +245,6 @@ export function pickWaveSpawnSpec(
   } else if (kind === 'spruce' && canSpawnHeavy && vr < 0.35) {
     variant = 'large';
   }
-  // Note: 'bear' intentionally stays variant: 'normal' so HP stays 58 (no 3x bug!)
 
   return { kind, variant };
 }

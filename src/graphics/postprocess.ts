@@ -14,6 +14,7 @@ const FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uNight;
   uniform float uIrBoost;
+  uniform float uIrPulse;
   uniform float uGlitch;
   uniform float uStatic;
   uniform float uGrain;
@@ -76,17 +77,22 @@ const FRAG = /* glsl */ `
     float cb = texture2D(tDiffuse, vec2(clamp(uv.x - chroma, 0.0, 1.0), uv.y)).b;
     vec3 color = vec3(cr, cg, cb);
 
-    // Night vision / cold CCTV grade with shadow lift so enemies read clearly
+    // Night vision / expressive emerald CCTV IR grade with crisp enemy readability
     if (uNight > 0.01) {
-      vec3 lifted = pow(max(color, vec3(0.0)), vec3(0.84)) * 1.18;
+      vec3 lifted = pow(max(color, vec3(0.0)), vec3(0.80)) * 1.24;
       float lum = dot(lifted, vec3(0.299, 0.587, 0.114));
-      vec3 irColor = mix(
-        vec3(lum * 0.80, lum * 0.98, lum * 0.88),
-        lifted * vec3(0.82, 1.04, 0.94),
-        0.58
-      );
-      irColor *= mix(1.0, 1.22, uIrBoost);
-      color = mix(color, irColor, uNight * 0.62);
+      float contrastLum = clamp((lum - 0.10) * 1.18 + 0.10, 0.0, 1.0);
+      vec3 irMono = vec3(contrastLum * 0.54, contrastLum * 1.08, contrastLum * 0.74);
+      vec3 irTint = lifted * vec3(0.68, 1.12, 0.82);
+      vec3 irColor = mix(irMono, irTint, 0.34);
+      irColor *= mix(1.0, 1.20, uIrBoost);
+      color = mix(color, irColor, uNight * 0.82);
+    }
+
+    // Brief auto-exposure dip/flare when mechanical IR-cut filter engages
+    if (uIrPulse > 0.001) {
+      float flash = sin(clamp(uIrPulse, 0.0, 1.0) * 3.14159);
+      color = mix(color, color * 0.45 + vec3(0.18, 0.36, 0.24), flash * 0.75);
     }
 
     if (uEmp > 0.01) {
@@ -116,9 +122,9 @@ const FRAG = /* glsl */ `
     float speckNoise = hash12(vec2(floor(uv.x * 220.0), floor(uTime * 35.0)));
     color = mix(color, vec3(speckNoise * 0.85), speckBand * (0.28 + uGlitch * 0.65));
 
-    // Vignette
-    float vig = smoothstep(1.38, 0.36, r2 * 1.15);
-    color *= mix(0.28, 1.0, vig);
+    // Vignette (slightly tighter corner darkening in IR mode)
+    float vig = smoothstep(mix(1.38, 1.22, uNight), 0.34, r2 * 1.15);
+    color *= mix(0.24, 1.0, vig);
 
     // Game Over full-screen TV static interference
     if (uStatic > 0.001) {
@@ -164,6 +170,7 @@ export class PS1PostProcessor {
         uTime: { value: 0 },
         uNight: { value: 0 },
         uIrBoost: { value: 0 },
+        uIrPulse: { value: 0 },
         uGlitch: { value: 0 },
         uStatic: { value: 0 },
         uGrain: { value: 0.052 },

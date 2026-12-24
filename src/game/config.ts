@@ -2,10 +2,13 @@ export const CAMERA_POS = { x: 0, y: 2.5, z: 0.35 };
 export const CAMERA_LOOK_AT = { x: 0, y: 1.05, z: -15.5 };
 export const CAMERA_FOV = 58;
 
-export const YARD_X_MIN = -8.5;
-export const YARD_X_MAX = 8.5;
-export const YARD_Z_FAR = -30.5;
+export const YARD_X_MIN = -7.2;
+export const YARD_X_MAX = 7.2;
+export const YARD_Z_FENCE = -27.5;
+export const YARD_Z_FAR = -29.2;
 export const YARD_Z_BREACH = -1.9;
+export const BASE_FENCE_SECTION_HP = 56;
+export const NIGHT_TRANSITION_DURATION = 5.0; // smooth dusk -> IR filter click-in
 
 export const BASE_MAGAZINE_SIZE = 180;
 export const RELOAD_DURATION = 2.5; // seconds
@@ -51,7 +54,7 @@ export const ENEMY_STATS = {
   snowman: { hp: 42, speed: 1.05, reward: 20, flying: false, height: 2.25, width: 1.05 },
   bear: { hp: 55, speed: 1.05, reward: 10, flying: false, height: 1.65, width: 1.3 },
   spruce: { hp: 40, speed: 1.0, reward: 18, flying: false, height: 2.85, width: 1.45 },
-  boss_tree: { hp: 510, speed: 0.44, reward: 150, flying: false, height: 5.4, width: 3.0 },
+  boss_tree: { hp: 425, speed: 0.43, reward: 150, flying: false, height: 5.4, width: 3.0 },
 } as const;
 
 export const VARIANT_STATS = {
